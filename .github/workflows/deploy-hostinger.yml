@@ -1,0 +1,44 @@
+name: Deploy to Hostinger
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.HOSTINGER_SSH_HOST }}
+          port: ${{ secrets.HOSTINGER_SSH_PORT }}
+          username: ${{ secrets.HOSTINGER_SSH_USER }}
+          key: ${{ secrets.HOSTINGER_SSH_KEY }}
+          script_stop: true
+          command_timeout: 15m
+          script: |
+            set -euo pipefail
+            DOMAIN_ROOT="/home/u627902364/domains/posmaster.coditium.com"
+            cd "$DOMAIN_ROOT"
+            git fetch origin main
+            git reset --hard origin/main
+            if command -v composer >/dev/null 2>&1; then
+              composer install --no-dev --optimize-autoloader --no-interaction --no-scripts || true
+            fi
+            mkdir -p public_html/uploads
+            if command -v rsync >/dev/null 2>&1; then
+              rsync -a --delete --exclude 'uploads/' --exclude '.user.ini' public/ public_html/
+            else
+              find public_html -mindepth 1 -maxdepth 1 ! -name uploads ! -name '.user.ini' -exec rm -rf {} +
+              cp -a public/. public_html/
+            fi
+            mkdir -p public_html/uploads
+            php artisan migrate --force
+            php artisan config:clear
+            php artisan route:clear
+            php artisan view:clear
+            php artisan cache:clear || true
+            echo "DEPLOY_OK $(git rev-parse --short HEAD)"

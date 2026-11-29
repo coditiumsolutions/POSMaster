@@ -1,0 +1,10 @@
+{
+  "domain": "posmaster.coditium.com",
+  "username": "u627902364",
+  "type": "php",
+  "root_directory": "/home/u627902364/domains/posmaster.coditium.com",
+  "document_root": "public_html",
+  "git_repository": "coditiumsolutions/POSMaster",
+  "git_branch": "main",
+  "auto_deploy": "github-actions-ssh"
+}
