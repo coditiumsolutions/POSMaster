@@ -135,25 +135,18 @@
         .brand-pane h1 {
             font-family: var(--font-display);
             font-weight: 800;
-            font-size: clamp(1.85rem, 3.2vw, 2.65rem);
-            line-height: 1.15;
+            font-size: clamp(1.35rem, 2.15vw, 2.05rem);
+            line-height: 1.2;
             margin: 0 0 0.85rem;
-            max-width: 16ch;
+            white-space: nowrap;
         }
 
         .brand-subtitle {
-            margin: 0 0 0.85rem;
+            margin: 0 0 1.5rem;
             font-size: 1.1rem;
             font-weight: 600;
             color: #e2e8f0;
             max-width: 38rem;
-        }
-
-        .brand-copy {
-            margin: 0 0 1.75rem;
-            color: rgba(226, 232, 240, 0.86);
-            line-height: 1.65;
-            max-width: 40rem;
         }
 
         .section-label {
@@ -246,8 +239,9 @@
         .auth-pane {
             display: flex;
             flex-direction: column;
-            justify-content: center;
-            padding: 2rem clamp(1.25rem, 3vw, 3rem);
+            justify-content: flex-start;
+            align-items: center;
+            padding: 2.25rem clamp(1.25rem, 3vw, 3rem) 2rem;
             background:
                 linear-gradient(180deg, #f8fafc 0%, #eef2f7 100%);
         }
@@ -255,7 +249,7 @@
         .login-panel {
             width: 100%;
             max-width: 420px;
-            margin: 0 auto;
+            margin: 0;
         }
 
         .login-card {
@@ -487,16 +481,17 @@
             }
 
             .brand-pane h1 {
-                max-width: none;
+                white-space: normal;
+                font-size: clamp(1.45rem, 5vw, 1.9rem);
             }
 
             .auth-pane {
-                padding-top: 0.25rem;
+                padding-top: 1.5rem;
                 padding-bottom: 2.5rem;
             }
 
             .login-panel {
-                margin-top: -1.5rem;
+                margin-top: 0;
             }
 
             .feature-grid {
@@ -565,10 +560,6 @@
 
             <h1>Run Your Entire Store from One Simple POS</h1>
             <p class="brand-subtitle">Billing, inventory, sales, and business management in one place.</p>
-            <p class="brand-copy">
-                A complete business management solution designed to simplify daily operations, manage inventory,
-                process sales, track payments, and monitor business performance.
-            </p>
 
             <p class="section-label">Built for these businesses</p>
             <div class="biz-grid" aria-label="Supported business types">
