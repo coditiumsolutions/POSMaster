@@ -137,16 +137,8 @@
             font-weight: 800;
             font-size: clamp(1.35rem, 2.15vw, 2.05rem);
             line-height: 1.2;
-            margin: 0 0 0.85rem;
-            white-space: nowrap;
-        }
-
-        .brand-subtitle {
             margin: 0 0 1.5rem;
-            font-size: 1.1rem;
-            font-weight: 600;
-            color: #e2e8f0;
-            max-width: 38rem;
+            white-space: nowrap;
         }
 
         .section-label {
@@ -553,13 +545,7 @@
                 <span class="brand-name">Coditium POS</span>
             </div>
 
-            <div class="brand-kicker">
-                <i class="bi bi-shield-check" aria-hidden="true"></i>
-                POS &amp; Inventory Management System
-            </div>
-
-            <h1>Run Your Entire Store from One Simple POS</h1>
-            <p class="brand-subtitle">Billing, inventory, sales, and business management in one place.</p>
+            <h1>Run Entire Store from One Simple POS</h1>
 
             <p class="section-label">Built for these businesses</p>
             <div class="biz-grid" aria-label="Supported business types">
