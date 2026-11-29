@@ -19,24 +19,43 @@
                    class="form-control form-control-sm report-date-input"
                    value="{{ $dateToDisplay }}" placeholder="24-Nov-2026" autocomplete="off">
         </div>
+        <div class="col-md-3 col-lg-2">
+            <label class="form-label mb-0 small" for="customer_type">Customers</label>
+            <select id="customer_type" name="customer_type" class="form-select form-select-sm">
+                <option value="">All</option>
+                @foreach($allowedCustomerTypes as $type)
+                    <option value="{{ $type }}" @selected(($customerType ?? '') === $type)>{{ $type }}</option>
+                @endforeach
+            </select>
+        </div>
         <div class="col-auto">
             <button type="submit" class="btn btn-sm btn-secondary">Filter</button>
+            <a href="{{ route('reports.payments') }}" class="btn btn-sm btn-outline-secondary">Clear</a>
         </div>
     </form>
 
-    <div class="row g-2 mb-3">
-        @forelse($byMethod as $method => $stats)
-            <div class="col-md-3">
-                <div class="border rounded bg-white p-2">
-                    {{ $method }}<br>
-                    <strong>Rs. {{ number_format($stats['amount'], 2) }}</strong>
-                    <div class="small text-muted">{{ $stats['count'] }} payments</div>
+    @if(!empty($isAccountType))
+        <div class="row g-2 mb-3">
+            <div class="col-md-3"><div class="border rounded bg-white p-2">Invoices<br><strong>{{ $accountSummary['invoices'] }}</strong></div></div>
+            <div class="col-md-3"><div class="border rounded bg-white p-2">Sales<br><strong>Rs. {{ number_format($accountSummary['sales'], 2) }}</strong></div></div>
+            <div class="col-md-3"><div class="border rounded bg-white p-2">Paid<br><strong>Rs. {{ number_format($accountSummary['paid'], 2) }}</strong></div></div>
+            <div class="col-md-3"><div class="border rounded bg-white p-2">Balance<br><strong>Rs. {{ number_format($accountSummary['balance'], 2) }}</strong></div></div>
+        </div>
+    @else
+        <div class="row g-2 mb-3">
+            @forelse($byMethod as $method => $stats)
+                <div class="col-md-3">
+                    <div class="border rounded bg-white p-2">
+                        {{ $method }}<br>
+                        <strong>Rs. {{ number_format($stats['amount'], 2) }}</strong>
+                        <div class="small text-muted">{{ $stats['count'] }} payments</div>
+                    </div>
                 </div>
-            </div>
-        @empty
-            <div class="col-12 text-muted">No payments in range</div>
-        @endforelse
-    </div>
+            @empty
+                <div class="col-12 text-muted">No payments in range</div>
+            @endforelse
+        </div>
+    @endif
 
     <div class="table-responsive bg-white border rounded">
         <table class="table table-sm table-hover mb-0">
@@ -44,28 +63,42 @@
                 <tr>
                     <th>Invoice</th>
                     <th>Date</th>
+                    <th>Customer</th>
+                    <th>POS Type</th>
                     <th>Branch</th>
+                    <th>Status</th>
                     <th>Method</th>
                     <th class="text-end">Paid</th>
                     <th class="text-end">Net</th>
+                    <th class="text-end">Balance</th>
                 </tr>
             </thead>
             <tbody>
                 @forelse($rows as $row)
                     <tr>
-                        <td>{{ $row->invoice_no }}</td>
+                        <td>
+                            <a href="{{ route('pos.print-invoice', $row->uid) }}" target="_blank">{{ $row->invoice_no }}</a>
+                        </td>
                         <td>{{ optional($row->invoice_date)->format('d-M-Y') }}</td>
+                        <td>{{ optional($row->customer)->customer_name ?: '—' }}</td>
+                        <td>{{ $row->pos_type ?: 'Walk-In' }}</td>
                         <td>{{ $row->branch ?: '—' }}</td>
-                        <td>{{ optional($row->paymentMethod)->payment_method_name ?: '—' }}</td>
+                        <td>{{ $row->payment_status ?: '—' }}</td>
+                        <td>{{ optional($row->paymentMethod)->payment_method_name ?: ($row->pos_type === 'Credit' || $row->pos_type === 'Monthly' ? 'On Account' : '—') }}</td>
                         <td class="text-end">{{ number_format((float) $row->paid_amount, 2) }}</td>
                         <td class="text-end">{{ number_format((float) $row->net_amount, 2) }}</td>
+                        <td class="text-end">{{ number_format((float) $row->balance_amount, 2) }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="6" class="text-center text-muted py-4">No payments found</td></tr>
+                    <tr><td colspan="10" class="text-center text-muted py-4">No records found</td></tr>
                 @endforelse
             </tbody>
         </table>
     </div>
+
+    @if(method_exists($rows, 'links'))
+        <div class="mt-3">{{ $rows->links() }}</div>
+    @endif
 </div>
 @endsection
 

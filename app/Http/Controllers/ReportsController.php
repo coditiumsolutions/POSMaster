@@ -154,22 +154,58 @@ class ReportsController extends Controller
     {
         [$dateFrom, $dateTo, $dateFromDisplay, $dateToDisplay] = $this->reportDateRange($request);
 
-        $rows = SalesInvoice::with('paymentMethod')
+        $customerType = trim((string) $request->get('customer_type', ''));
+        $allowedCustomerTypes = ['Walk-In', 'Credit', 'Monthly'];
+        $isAccountType = in_array($customerType, ['Credit', 'Monthly'], true);
+
+        $query = SalesInvoice::with(['paymentMethod', 'customer'])
             ->whereDate('invoice_date', '>=', $dateFrom)
             ->whereDate('invoice_date', '<=', $dateTo)
-            ->where('invoice_status', '!=', 'Cancelled')
-            ->where('paid_amount', '>', 0)
-            ->orderByDesc('invoice_date')
-            ->limit(1000)
-            ->get();
+            ->where('invoice_status', '!=', 'Cancelled');
 
-        $byMethod = $rows->groupBy(fn ($r) => optional($r->paymentMethod)->payment_method_name ?: 'Unknown')
+        if ($customerType !== '' && in_array($customerType, $allowedCustomerTypes, true)) {
+            $query->where('pos_type', $customerType);
+        }
+
+        // Cash/All payment views show money received.
+        // Credit/Monthly include unpaid on-account invoices (paid_amount may be 0).
+        if (!$isAccountType) {
+            $query->where('paid_amount', '>', 0);
+        }
+
+        $summaryRows = (clone $query)
+            ->get(['uid', 'net_amount', 'paid_amount', 'balance_amount', 'payment_method_uid']);
+
+        $accountSummary = [
+            'invoices' => $summaryRows->count(),
+            'sales' => (float) $summaryRows->sum('net_amount'),
+            'paid' => (float) $summaryRows->sum('paid_amount'),
+            'balance' => (float) $summaryRows->sum('balance_amount'),
+        ];
+
+        $byMethod = $summaryRows->groupBy(fn ($r) => optional($r->paymentMethod)->payment_method_name ?: ($isAccountType ? 'On Account' : 'Unknown'))
             ->map(fn ($group) => [
                 'count' => $group->count(),
-                'amount' => (float) $group->sum('paid_amount'),
+                'amount' => (float) $group->sum($isAccountType ? 'net_amount' : 'paid_amount'),
             ]);
 
-        return view('reports.payments', compact('rows', 'byMethod', 'dateFrom', 'dateTo', 'dateFromDisplay', 'dateToDisplay'));
+        $rows = $query->orderByDesc('invoice_date')
+            ->orderByDesc('uid')
+            ->paginate(50)
+            ->withQueryString();
+
+        return view('reports.payments', compact(
+            'rows',
+            'byMethod',
+            'accountSummary',
+            'isAccountType',
+            'dateFrom',
+            'dateTo',
+            'dateFromDisplay',
+            'dateToDisplay',
+            'customerType',
+            'allowedCustomerTypes'
+        ));
     }
 
     public function vendorPayments(Request $request)
@@ -338,20 +374,20 @@ class ReportsController extends Controller
             ->where('invoice_status', '!=', 'Cancelled');
 
         if ($customerType === 'walkin') {
-            $query->whereHas('customer', function($q) {
-                $q->where('customer_code', 'C001')
-                  ->orWhere('customer_name', 'like', '%Walk-in%');
+            $query->where(function ($q) {
+                $q->where('pos_type', 'Walk-In')
+                    ->orWhereHas('customer', function ($cq) {
+                        $cq->where('customer_code', 'C001')
+                            ->orWhere('customer_name', 'like', '%Walk-in%');
+                    });
             });
         } elseif ($customerType === 'credit') {
-            $query->whereHas('customer', function($q) {
-                $q->where('customer_code', '!=', 'C001')
-                  ->where('customer_name', 'not like', '%Walk-in%');
-            })->where(function($q) {
-                $q->whereNull('remarks')
-                  ->orWhere('remarks', 'not like', 'Monthly Supply%');
-            });
+            $query->where('pos_type', 'Credit');
         } elseif ($customerType === 'monthly') {
-            $query->where('remarks', 'like', 'Monthly Supply%');
+            $query->where(function ($q) {
+                $q->where('pos_type', 'Monthly')
+                    ->orWhere('remarks', 'like', 'Monthly Supply%');
+            });
         }
 
         $invoices = $query->orderBy('invoice_date', 'desc')->get();

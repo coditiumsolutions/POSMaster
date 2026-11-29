@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Customer;
 use App\Models\Product;
 use App\Models\SalesInvoice;
 use App\Models\SalesInvoiceDetail;
@@ -10,9 +11,11 @@ use App\Models\InventoryTransaction;
 use App\Models\PaymentMethod;
 use App\Models\ProductCategory;
 use App\Support\CurrentBranch;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class POSController extends Controller
 {
@@ -32,6 +35,29 @@ class POSController extends Controller
     }
 
     /**
+     * Credit POS: sell on account for a selected customer and invoice date.
+     */
+    public function credit()
+    {
+        $data = $this->salePageData('POS - Credit Sale', false);
+
+        $customers = Customer::query()
+            ->where('is_active', true)
+            ->where(function ($q) {
+                $q->whereNull('customer_code')
+                    ->orWhere('customer_code', '<>', 'C001');
+            })
+            ->where('customer_name', 'not like', '%Walk-in%')
+            ->orderBy('customer_name')
+            ->get(['uid', 'customer_code', 'customer_name', 'mobile_no', 'customer_type', 'credit_limit']);
+
+        return view('pos.credit', array_merge($data, [
+            'customers' => $customers,
+            'defaultInvoiceDate' => now()->toDateString(),
+        ]));
+    }
+
+    /**
      * Cash POS shell with barcode scanner field (POS_MT POSController::Barcode parity).
      */
     public function barcode()
@@ -40,6 +66,11 @@ class POSController extends Controller
     }
 
     private function salePage(string $pageTitle, bool $enableBarcodeScan)
+    {
+        return view('pos.cash', $this->salePageData($pageTitle, $enableBarcodeScan));
+    }
+
+    private function salePageData(string $pageTitle, bool $enableBarcodeScan): array
     {
         $branchUid = CurrentBranch::uid();
         $branchName = CurrentBranch::name() ?: (Auth::user()->branch ?? null);
@@ -78,7 +109,7 @@ class POSController extends Controller
             ->first()
             ?? PaymentMethod::where('is_active', true)->orderBy('uid')->first();
 
-        return view('pos.cash', [
+        return [
             'products' => $products,
             'categories' => $categories,
             'stockByProduct' => $stockByProduct,
@@ -87,7 +118,7 @@ class POSController extends Controller
             'enableBarcodeScan' => $enableBarcodeScan,
             'currentBranchName' => $branchName,
             'currentBranchUid' => $branchUid,
-        ]);
+        ];
     }
 
     public function searchProducts(Request $request)
@@ -124,9 +155,28 @@ class POSController extends Controller
 
     public function createSale(Request $request)
     {
+        $posType = trim((string) $request->input('pos_type', 'Walk-In'));
+        if (!in_array($posType, ['Walk-In', 'Credit'], true)) {
+            $posType = 'Walk-In';
+        }
+        $isCredit = $posType === 'Credit';
+
         $validated = $request->validate([
-            'customer_uid' => 'nullable|integer|exists:customers,uid',
-            'payment_method_uid' => 'required|integer|exists:payment_methods,uid',
+            'customer_uid' => [
+                $isCredit ? 'required' : 'nullable',
+                'integer',
+                'exists:customers,uid',
+            ],
+            'invoice_date' => [
+                $isCredit ? 'required' : 'nullable',
+                'date',
+            ],
+            'pos_type' => ['nullable', Rule::in(['Walk-In', 'Credit'])],
+            'payment_method_uid' => [
+                $isCredit ? 'nullable' : 'required',
+                'integer',
+                'exists:payment_methods,uid',
+            ],
             'items' => 'required|array|min:1',
             'items.*.product_uid' => 'required|integer|exists:products,uid',
             'items.*.quantity' => 'required|numeric|min:0.001',
@@ -148,24 +198,41 @@ class POSController extends Controller
             $branchUid = CurrentBranch::requireUid($user);
             $branchName = CurrentBranch::name($user) ?: $user->branch;
 
-            $invoiceNo = $this->generateInvoiceNo();
+            if ($isCredit) {
+                $customer = Customer::findOrFail($validated['customer_uid']);
+                $isWalkIn = strcasecmp((string) $customer->customer_code, 'C001') === 0
+                    || stripos((string) $customer->customer_name, 'Walk-in') !== false;
+                if ($isWalkIn) {
+                    throw new \RuntimeException('Select a credit customer, not Walk-in.');
+                }
+            }
 
-            $paidAmount = $validated['paid_amount'];
-            $netAmount = $validated['net_amount'];
+            $invoiceDate = !empty($validated['invoice_date'])
+                ? Carbon::parse($validated['invoice_date'])->startOfDay()
+                : now();
+
+            $invoiceNo = $this->generateInvoiceNo($invoiceDate);
+
+            $paidAmount = $isCredit ? 0.0 : (float) $validated['paid_amount'];
+            $netAmount = (float) $validated['net_amount'];
             $balanceAmount = $netAmount - $paidAmount;
 
-            $customerGivenAmount = $validated['customer_given_amount'] ?? null;
-            $changeGivenAmount = $customerGivenAmount ? ($customerGivenAmount - $netAmount) : null;
+            $customerGivenAmount = $isCredit ? null : ($validated['customer_given_amount'] ?? null);
+            $changeGivenAmount = ($customerGivenAmount !== null) ? ($customerGivenAmount - $netAmount) : null;
+
+            $paymentStatus = $isCredit
+                ? 'Unpaid'
+                : ($balanceAmount > 0 ? 'Partial' : 'Paid');
 
             $invoice = SalesInvoice::create([
                 'invoice_no' => $invoiceNo,
-                'invoice_date' => now(),
+                'invoice_date' => $invoiceDate,
                 'customer_uid' => $validated['customer_uid'] ?? null,
                 'user_uid' => $user->uid,
                 'user_name' => $user->user_name,
                 'branch' => $branchName,
                 'terminal' => $user->terminal_name,
-                'payment_method_uid' => $validated['payment_method_uid'],
+                'payment_method_uid' => $validated['payment_method_uid'] ?? null,
                 'sub_total' => $validated['sub_total'],
                 'discount_amount' => $validated['discount_amount'] ?? 0,
                 'tax_amount' => $validated['tax_amount'] ?? 0,
@@ -174,9 +241,9 @@ class POSController extends Controller
                 'customer_given_amount' => $customerGivenAmount,
                 'change_given_amount' => $changeGivenAmount,
                 'balance_amount' => $balanceAmount,
-                'payment_status' => $balanceAmount > 0 ? 'Partial' : 'Paid',
+                'payment_status' => $paymentStatus,
                 'invoice_status' => 'Completed',
-                'pos_type' => 'Walk-In',
+                'pos_type' => $posType,
                 'remarks' => $validated['remarks'] ?? null,
                 'created_date' => now(),
             ]);
@@ -234,21 +301,22 @@ class POSController extends Controller
         }
     }
 
-    private function generateInvoiceNo()
+    private function generateInvoiceNo($date = null)
     {
-        $date = now()->format('Ymd');
-        $lastInvoice = SalesInvoice::where('invoice_no', 'like', "SI{$date}%")
+        $day = $date instanceof Carbon ? $date->copy() : ($date ? Carbon::parse($date) : now());
+        $stamp = $day->format('Ymd');
+        $lastInvoice = SalesInvoice::where('invoice_no', 'like', "SI{$stamp}%")
             ->orderBy('invoice_no', 'desc')
             ->first();
 
         if ($lastInvoice) {
-            $lastNumber = (int)substr($lastInvoice->invoice_no, -4);
+            $lastNumber = (int) substr($lastInvoice->invoice_no, -4);
             $newNumber = $lastNumber + 1;
         } else {
             $newNumber = 1;
         }
 
-        return "SI{$date}" . str_pad($newNumber, 4, '0', STR_PAD_LEFT);
+        return "SI{$stamp}" . str_pad($newNumber, 4, '0', STR_PAD_LEFT);
     }
 
     private function updateInventory($productUid, $quantity, $referenceNo, $branchUid)

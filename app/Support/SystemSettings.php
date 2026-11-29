@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Configuration;
+use App\Models\ConfigurationProfile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 
@@ -29,7 +30,7 @@ class SystemSettings
         $fallback = $default ?? ($defaults[$key] ?? '');
 
         try {
-            if (!Schema::hasTable('configurations')) {
+            if (!Schema::connection(ActiveDatabase::SYSTEM_CONNECTION)->hasTable('configurations')) {
                 return $fallback;
             }
         } catch (\Throwable $e) {
@@ -37,9 +38,20 @@ class SystemSettings
         }
 
         return Cache::remember('syscfg.' . $key, 60, function () use ($key, $fallback) {
-            $value = Configuration::query()
-                ->where('config_key', $key)
-                ->value('config_value');
+            $query = Configuration::query()->where('config_key', $key);
+
+            try {
+                $systemSchema = Schema::connection(ActiveDatabase::SYSTEM_CONNECTION);
+                if ($systemSchema->hasColumn('configurations', 'profile_uid') && $systemSchema->hasTable('configuration_profiles')) {
+                    $activeProfileId = ConfigurationProfile::query()->where('is_active', true)->value('uid');
+                    if ($activeProfileId) {
+                        $query->where('profile_uid', $activeProfileId);
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+
+            $value = $query->value('config_value');
 
             if ($value === null || trim((string) $value) === '') {
                 return $fallback;
@@ -51,11 +63,30 @@ class SystemSettings
 
     public static function set(string $key, ?string $value): void
     {
+        $profileId = self::ensureActiveProfileId();
+
+        $attributes = ['config_key' => $key];
+        if ($profileId !== null && self::supportsProfiles()) {
+            $attributes['profile_uid'] = $profileId;
+        }
+
         Configuration::updateOrCreate(
-            ['config_key' => $key],
-            ['config_value' => $value ?? '']
+            $attributes,
+            [
+                'config_value' => $value ?? '',
+                'updated_date' => now(),
+                'created_date' => now(),
+            ]
         );
+
         Cache::forget('syscfg.' . $key);
+    }
+
+    public static function clearCache(): void
+    {
+        foreach (array_keys(self::defaults()) as $key) {
+            Cache::forget('syscfg.' . $key);
+        }
     }
 
     public static function topNavbarTitle(): string
@@ -86,5 +117,39 @@ class SystemSettings
         }
 
         return asset($path);
+    }
+
+    private static function ensureActiveProfileId(): ?int
+    {
+        if (!self::supportsProfiles()) {
+            return null;
+        }
+
+        $profileId = ConfigurationProfile::query()->where('is_active', true)->value('uid');
+        if ($profileId) {
+            return (int) $profileId;
+        }
+
+        $profileId = ConfigurationProfile::query()->insertGetId([
+            'profile_name' => 'Default Configuration',
+            'description' => 'Auto-created default configuration profile.',
+            'is_active' => 1,
+            'created_date' => now(),
+            'updated_date' => now(),
+        ]);
+
+        return (int) $profileId;
+    }
+
+    private static function supportsProfiles(): bool
+    {
+        try {
+            $systemSchema = Schema::connection(ActiveDatabase::SYSTEM_CONNECTION);
+
+            return $systemSchema->hasTable('configuration_profiles')
+                && $systemSchema->hasColumn('configurations', 'profile_uid');
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 }

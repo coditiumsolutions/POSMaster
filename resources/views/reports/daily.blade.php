@@ -38,7 +38,7 @@
             <thead>
                 <tr>
                     <th>Invoice</th>
-                    <th>Time</th>
+                    <th>Date</th>
                     <th>POS Type</th>
                     <th>User</th>
                     <th>Terminal</th>
@@ -51,7 +51,7 @@
                 @forelse($invoices as $inv)
                     <tr>
                         <td>{{ $inv->invoice_no }}</td>
-                        <td>{{ optional($inv->invoice_date)->format('H:i') }}</td>
+                        <td>{{ optional($inv->invoice_date)->format('d-M-Y') }}</td>
                         <td>{{ $inv->pos_type ?: 'Walk-In' }}</td>
                         <td>{{ $inv->user_name ?: '—' }}</td>
                         <td>{{ $inv->terminal ?: '—' }}</td>

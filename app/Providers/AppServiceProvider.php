@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Support\ActiveDatabase;
 use Carbon\Carbon;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
@@ -25,6 +26,9 @@ class AppServiceProvider extends ServiceProvider
     {
         // App UI uses Bootstrap 5; default Tailwind pagination SVGs look broken.
         Paginator::useBootstrapFive();
+
+        // Route all default DB / report queries through the active configuration profile.
+        ActiveDatabase::applyFromActiveProfile();
 
         // Business day closes on Pakistan Standard Time (UTC+5).
         $tz = config('app.timezone', 'Asia/Karachi') ?: 'Asia/Karachi';

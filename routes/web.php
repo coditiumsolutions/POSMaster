@@ -65,6 +65,7 @@ Route::middleware(['auth'])->group(function () {
     Route::prefix('pos')->name('pos.')->group(function () {
         Route::get('/', [POSController::class, 'index']);
         Route::get('/cash', [POSController::class, 'cash'])->name('cash');
+        Route::get('/credit', [POSController::class, 'credit'])->name('credit');
         Route::get('/barcode', [POSController::class, 'barcode'])->name('barcode');
         Route::get('/search-products', [POSController::class, 'searchProducts'])->name('search-products');
         Route::post('/create-sale', [POSController::class, 'createSale'])->name('create-sale');
@@ -191,7 +192,12 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/', [ConfigurationsController::class, 'index'])->name('index');
         Route::get('/create', [ConfigurationsController::class, 'create'])->name('create');
         Route::post('/', [ConfigurationsController::class, 'store'])->name('store');
-        Route::post('/update', [ConfigurationsController::class, 'update'])->name('update');
+        Route::post('/test-connection', [ConfigurationsController::class, 'testConnection'])->name('test-connection');
+        Route::get('/{uid}/edit', [ConfigurationsController::class, 'edit'])->name('edit');
+        Route::put('/{uid}', [ConfigurationsController::class, 'update'])->name('update');
+        Route::delete('/{uid}', [ConfigurationsController::class, 'destroy'])->name('destroy');
+        Route::post('/{uid}/activate', [ConfigurationsController::class, 'activate'])->name('activate');
+        Route::post('/{uid}/deactivate', [ConfigurationsController::class, 'deactivate'])->name('deactivate');
     });
     
     // Audit Logs (View only)
@@ -200,5 +206,6 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/{uid}', [AuditLogsController::class, 'show'])->name('show');
     });
 });
+
 
 
