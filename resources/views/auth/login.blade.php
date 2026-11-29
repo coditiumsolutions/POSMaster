@@ -88,7 +88,7 @@
             inset: 0;
             z-index: 1;
             pointer-events: none;
-            background: linear-gradient(180deg, rgba(11, 31, 58, 0.45) 0%, rgba(11, 31, 58, 0.28) 28%, rgba(248, 250, 252, 0.72) 58%, rgba(255, 255, 255, 0.96) 100%);
+            background: linear-gradient(180deg, rgba(11, 31, 58, 0.35) 0%, rgba(11, 31, 58, 0.2) 40%, rgba(255, 255, 255, 0.55) 78%, rgba(255, 255, 255, 0.92) 100%);
         }
 
         .site-nav,
