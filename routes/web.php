@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\AdminController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\POSController;
 use App\Http\Controllers\ProductsController;
@@ -44,6 +45,7 @@ Route::middleware(['auth'])->group(function () {
     // Dashboard
     Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/dashboard', [DashboardController::class, 'index']);
+    Route::get('/admin', [AdminController::class, 'index'])->name('admin.index');
 
     // Top / side navigation (POS_MT parity)
     Route::get('/nav/select/{key}', [NavController::class, 'select'])->name('nav.select');

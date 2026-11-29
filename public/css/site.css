@@ -1173,3 +1173,92 @@ a.pos-nav-link:hover { background: rgba(255, 255, 255, 0.06); color: #fff; text-
   }
 }
 
+/* Dashboard + Admin overview — responsive */
+.dash-page {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.dash-page-header .page-heading {
+  font-size: clamp(1.35rem, 4vw, 2rem);
+}
+
+.dash-metric-value,
+.dash-summary-value {
+  display: block;
+  font-size: clamp(1.05rem, 3.6vw, 1.75rem);
+  font-weight: 700;
+  line-height: 1.2;
+  word-break: break-word;
+}
+
+.dash-summary-card .card-title {
+  font-size: clamp(0.78rem, 2.4vw, 1.05rem);
+  margin-bottom: 0.45rem;
+}
+
+.dash-summary-card .card-body {
+  padding: 0.85rem 0.95rem;
+}
+
+.dash-metric-card {
+  min-height: 100%;
+}
+
+.dash-chart-wrap {
+  position: relative;
+  width: 100%;
+  height: 280px;
+}
+
+.dash-table-wrap {
+  -webkit-overflow-scrolling: touch;
+}
+
+.dash-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.admin-terminal-card:last-child {
+  margin-bottom: 0 !important;
+}
+
+@media (max-width: 767.98px) {
+  .pos-content:has(.dash-page) {
+    padding: 0.75rem;
+  }
+
+  .dash-filter-bar .form-control,
+  .dash-filter-bar .form-select {
+    min-height: 2.2rem;
+  }
+
+  .dash-chart-wrap {
+    height: 220px;
+  }
+
+  .dash-summary-card .card-body {
+    padding: 0.7rem 0.75rem;
+  }
+
+  .dash-panel .table {
+    font-size: 0.84rem;
+  }
+
+  .admin-terminal-cards {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 575.98px) {
+  .dash-chart-wrap {
+    height: 200px;
+  }
+
+  .dash-metric-card {
+    padding: 0.75rem !important;
+  }
+}
+

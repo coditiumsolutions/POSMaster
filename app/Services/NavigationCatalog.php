@@ -30,6 +30,9 @@ class NavigationCatalog
         $links = [
             self::link('Bar Graphs', 'Dashboard', 'index', ['icon' => 'bi-bar-chart-fill', 'route' => 'dashboard']),
         ];
+        if (Route::has('admin.index')) {
+            $links[] = self::link('Admin Overview', 'Admin', 'index', ['icon' => 'bi-shield-check', 'route' => 'admin.index']);
+        }
         if (Route::has('dashboard.pie')) {
             $links[] = self::link('Pie Graphs', 'Dashboard', 'pieGraphs', ['icon' => 'bi-pie-chart-fill', 'route' => 'dashboard.pie']);
         }
