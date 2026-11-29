@@ -21,6 +21,12 @@ else
   echo "WARN: composer not found; using existing vendor/"
 fi
 
+# Make root img/ assets web-accessible (POS category/product fallbacks).
+mkdir -p public/img
+if [ -d img ]; then
+  cp -a img/. public/img/
+fi
+
 # Publish Laravel public/ into Hostinger document root, preserving uploads.
 mkdir -p public_html/uploads
 if command -v rsync >/dev/null 2>&1; then

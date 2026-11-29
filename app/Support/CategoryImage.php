@@ -34,12 +34,16 @@ class CategoryImage
         $n = strtolower(trim((string) $categoryName));
 
         $map = [
+            'premium shake' => 'img/premiumshakes.jpg',
+            'premiumshakes' => 'img/premiumshakes.jpg',
             'baver' => 'img/baverages.jpg',
-            'bever' => 'img/baverages.jpg',
-            'drink' => 'img/baverages.jpg',
-            'soda' => 'img/baverages.jpg',
-            'juice' => 'img/baverages.jpg',
-            'shake' => 'img/baverages.jpg',
+            'bever' => 'img/beverages.jpg',
+            'drink' => 'img/beverages.jpg',
+            'soda' => 'img/beverages.jpg',
+            'fresh juice' => 'img/fresh-juice.jpg',
+            'juice' => 'img/fresh-juice.jpg',
+            'shake' => 'img/shakesnormal.jpg',
+            'chaat' => 'img/chaat2.jpg',
         ];
 
         foreach ($map as $needle => $path) {

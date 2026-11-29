@@ -28,7 +28,10 @@ jobs:
             if command -v composer >/dev/null 2>&1; then
               composer install --no-dev --optimize-autoloader --no-interaction --no-scripts || true
             fi
-            mkdir -p public_html/uploads
+            mkdir -p public/img public_html/uploads
+            if [ -d img ]; then
+              cp -a img/. public/img/
+            fi
             if command -v rsync >/dev/null 2>&1; then
               rsync -a --delete --exclude 'uploads/' --exclude '.user.ini' public/ public_html/
             else
