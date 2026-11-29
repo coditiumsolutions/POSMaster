@@ -54,16 +54,17 @@
             margin: 0;
             font-family: var(--font-body);
             color: var(--ink);
-            background: #0b1f3a;
+            background: transparent;
             overflow-x: hidden;
         }
 
         .login-bg-stage {
             position: fixed;
             inset: 0;
-            z-index: -2;
+            z-index: 0;
             overflow: hidden;
             pointer-events: none;
+            background: #0b1f3a;
         }
 
         .login-bg-slide {
@@ -85,9 +86,18 @@
         .login-bg-overlay {
             position: fixed;
             inset: 0;
-            z-index: -1;
+            z-index: 1;
             pointer-events: none;
-            background: linear-gradient(180deg, rgba(11, 31, 58, 0.62) 0%, rgba(248, 250, 252, 0.9) 46%, #ffffff 100%);
+            background: linear-gradient(180deg, rgba(11, 31, 58, 0.45) 0%, rgba(11, 31, 58, 0.28) 28%, rgba(248, 250, 252, 0.72) 58%, rgba(255, 255, 255, 0.96) 100%);
+        }
+
+        .site-nav,
+        main {
+            z-index: 2;
+        }
+
+        main {
+            position: relative;
         }
 
         .domain-chip-row {
