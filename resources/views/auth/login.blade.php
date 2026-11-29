@@ -54,11 +54,63 @@
             margin: 0;
             font-family: var(--font-body);
             color: var(--ink);
-            background:
-                linear-gradient(180deg, rgba(11, 31, 58, 0.55) 0%, rgba(248, 250, 252, 0.92) 42%, #ffffff 100%),
-                url("https://images.unsplash.com/photo-1556740738-b6a63e27c4df?auto=format&fit=crop&w=1920&q=80") center top / cover no-repeat fixed;
+            background: #0b1f3a;
             overflow-x: hidden;
         }
+
+        .login-bg-stage {
+            position: fixed;
+            inset: 0;
+            z-index: -2;
+            overflow: hidden;
+            pointer-events: none;
+        }
+
+        .login-bg-slide {
+            position: absolute;
+            inset: 0;
+            background-position: center;
+            background-size: cover;
+            background-repeat: no-repeat;
+            opacity: 0;
+            transform: scale(1.04);
+            transition: opacity 1.1s ease, transform 7s ease;
+        }
+
+        .login-bg-slide.is-active {
+            opacity: 1;
+            transform: scale(1);
+        }
+
+        .login-bg-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: -1;
+            pointer-events: none;
+            background: linear-gradient(180deg, rgba(11, 31, 58, 0.62) 0%, rgba(248, 250, 252, 0.9) 46%, #ffffff 100%);
+        }
+
+        .domain-chip-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+            margin-top: 1rem;
+        }
+
+        .domain-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            padding: 0.35rem 0.7rem;
+            border-radius: 999px;
+            background: rgba(11, 31, 58, 0.08);
+            border: 1px solid rgba(11, 31, 58, 0.12);
+            color: var(--navy);
+            font-size: 0.82rem;
+            font-weight: 600;
+        }
+
+        .domain-chip i { color: var(--royal); }
 
         a:focus-visible,
         button:focus-visible,
@@ -199,9 +251,7 @@
             position: absolute;
             inset: 0;
             z-index: -1;
-            background:
-                linear-gradient(115deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.55) 38%, rgba(255, 255, 255, 0.18) 68%, rgba(11, 31, 58, 0.22) 100%),
-                url("https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=1920&q=80") center / cover no-repeat;
+            background: linear-gradient(115deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.55) 38%, rgba(255, 255, 255, 0.18) 68%, rgba(11, 31, 58, 0.18) 100%);
         }
 
         .hero-copy {
@@ -641,7 +691,34 @@
 <body>
     @php
         $whatsappDemoUrl = 'https://wa.me/923335191392?text=Hi%2C%20I%20would%20like%20a%20demo%20of%20Coditium%20POS';
+        $domainBackgrounds = [
+            [
+                'label' => 'Utility Store',
+                'image' => 'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?auto=format&fit=crop&w=1920&q=80',
+            ],
+            [
+                'label' => 'Dairy',
+                'image' => 'https://images.unsplash.com/photo-1628088062854-d1870b4553da?auto=format&fit=crop&w=1920&q=80',
+            ],
+            [
+                'label' => 'Poultry Farm',
+                'image' => 'https://images.unsplash.com/photo-1548550023-2bdb3c5beed7?auto=format&fit=crop&w=1920&q=80',
+            ],
+            [
+                'label' => 'Medicine',
+                'image' => 'https://images.unsplash.com/photo-1587854692152-cbe660dbde88?auto=format&fit=crop&w=1920&q=80',
+            ],
+        ];
     @endphp
+
+    <div class="login-bg-stage" aria-hidden="true">
+        @foreach($domainBackgrounds as $index => $domain)
+            <div class="login-bg-slide{{ $index === 0 ? ' is-active' : '' }}"
+                 style="background-image: url('{{ $domain['image'] }}');"
+                 data-domain="{{ $domain['label'] }}"></div>
+        @endforeach
+    </div>
+    <div class="login-bg-overlay" aria-hidden="true"></div>
 
     <nav class="navbar navbar-expand-lg site-nav" aria-label="Primary">
         <div class="container">
@@ -662,12 +739,6 @@
                     <li class="nav-item ms-lg-2">
                         <a class="btn btn-nav-login" href="#login" id="navLoginBtn">Login</a>
                     </li>
-                    <li class="nav-item ms-lg-2 mt-2 mt-lg-0">
-                        <a class="btn-demo" href="{{ $whatsappDemoUrl }}" target="_blank" rel="noopener noreferrer">
-                            <i class="bi bi-whatsapp" aria-hidden="true"></i>
-                            Book a Free Demo
-                        </a>
-                    </li>
                 </ul>
             </div>
         </div>
@@ -679,18 +750,13 @@
                 <div class="row align-items-center g-4 g-lg-5">
                     <div class="col-lg-6 hero-copy">
                         <h1>Run Your Entire Store from One Simple POS</h1>
-                        <p class="lead">Billing, inventory, and sales reports in one place, built for retail shops, restaurants, pharmacies, and multi-branch businesses.</p>
-                        <div class="hero-actions">
-                            <a class="btn-demo" href="{{ $whatsappDemoUrl }}" target="_blank" rel="noopener noreferrer">
-                                <i class="bi bi-whatsapp" aria-hidden="true"></i>
-                                Book a Free Demo
-                            </a>
-                            <a class="btn-outline-soft" href="#login" id="startTrialBtn">
-                                Start Free Trial
-                            </a>
+                        <p class="lead">Billing, inventory, and sales reports in one place — built for Utility Stores, Dairy, Poultry Farms, and Medicine shops.</p>
+                        <div class="domain-chip-row" aria-label="Supported business domains">
+                            <span class="domain-chip"><i class="bi bi-shop" aria-hidden="true"></i> Utility Store</span>
+                            <span class="domain-chip"><i class="bi bi-cup-straw" aria-hidden="true"></i> Dairy</span>
+                            <span class="domain-chip"><i class="bi bi-egg-fried" aria-hidden="true"></i> Poultry Farm</span>
+                            <span class="domain-chip"><i class="bi bi-capsule" aria-hidden="true"></i> Medicine</span>
                         </div>
-                        {{-- TODO: replace with verified metrics; do not invent statistics --}}
-                        <p class="trust-line mb-0">Setup in under 1 day · Works online &amp; offline · Local support</p>
                     </div>
 
                     <div class="col-lg-6">
@@ -812,18 +878,16 @@
             <div class="container">
                 <div class="text-center">
                     <h2 class="section-title">Who it's for</h2>
-                    <p class="section-lead">Built for the businesses that keep Pakistan's high streets running.</p>
+                    <p class="section-lead">Focused on Utility Stores, Dairy, Poultry Farms, and Medicine businesses.</p>
                 </div>
                 <div class="row g-3 g-md-4">
                     @foreach([
-                        ['bi-shop', 'Retail Shops'],
-                        ['bi-cup-hot', 'Restaurants & Cafes'],
-                        ['bi-capsule', 'Pharmacies'],
-                        ['bi-basket2', 'Supermarkets'],
-                        ['bi-scissors', 'Salons'],
-                        ['bi-building', 'Multi-Branch Businesses'],
+                        ['bi-shop', 'Utility Store'],
+                        ['bi-cup-straw', 'Dairy'],
+                        ['bi-egg-fried', 'Poultry Farm'],
+                        ['bi-capsule', 'Medicine'],
                     ] as [$icon, $label])
-                        <div class="col-6 col-md-4 col-xl-2">
+                        <div class="col-6 col-md-3">
                             <div class="audience-tile">
                                 <div class="audience-icon" aria-hidden="true"><i class="bi {{ $icon }}"></i></div>
                                 <h3 class="mb-0" style="font-size:0.98rem;">{{ $label }}</h3>
@@ -1017,10 +1081,7 @@
                             </p>
                         </div>
                         <div class="col-lg-4 text-lg-end">
-                            <a class="btn-demo" href="{{ $whatsappDemoUrl }}" target="_blank" rel="noopener noreferrer">
-                                <i class="bi bi-whatsapp" aria-hidden="true"></i>
-                                Book a Free Demo
-                            </a>
+                            <a class="btn btn-nav-login" href="#login" id="contactLoginBtn">Go to Login</a>
                         </div>
                     </div>
                 </div>
@@ -1070,23 +1131,29 @@
             }
 
             var navLogin = document.getElementById('navLoginBtn');
-            var startTrial = document.getElementById('startTrialBtn');
-            if (navLogin) {
-                navLogin.addEventListener('click', function (e) {
+            var contactLogin = document.getElementById('contactLoginBtn');
+            [navLogin, contactLogin].forEach(function (el) {
+                if (!el) return;
+                el.addEventListener('click', function (e) {
                     e.preventDefault();
                     focusLogin();
                 });
-            }
-            if (startTrial) {
-                startTrial.addEventListener('click', function (e) {
-                    e.preventDefault();
-                    focusLogin();
-                });
-            }
+            });
 
             if (window.location.hash === '#login') {
                 focusLogin();
             }
+        })();
+
+        (function () {
+            var slides = Array.prototype.slice.call(document.querySelectorAll('.login-bg-slide'));
+            if (slides.length < 2) return;
+            var index = 0;
+            window.setInterval(function () {
+                slides[index].classList.remove('is-active');
+                index = (index + 1) % slides.length;
+                slides[index].classList.add('is-active');
+            }, 6500);
         })();
     </script>
 </body>
