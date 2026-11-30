@@ -6,11 +6,18 @@ use App\Services\AppRoles;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class User extends Authenticatable
 {
     use HasFactory, Notifiable;
+
+    /**
+     * Users always live on the system/.env database so Auth keeps working
+     * after the app mysql connection switches to the user's project profile.
+     */
+    protected $connection = 'system';
 
     protected $table = 'users';
     protected $primaryKey = 'uid';
@@ -29,6 +36,7 @@ class User extends Authenticatable
         'user_type',
         'terminal_name',
         'branch',
+        'project_name',
         'is_active',
         'last_login_date',
     ];
@@ -49,6 +57,41 @@ class User extends Authenticatable
         return $this->password_hash;
     }
 
+    /**
+     * User project override, or the system default project when blank.
+     */
+    public function effectiveProjectName(): string
+    {
+        $name = trim((string) ($this->project_name ?? ''));
+        if ($name !== '') {
+            return $name;
+        }
+
+        return self::defaultProjectName();
+    }
+
+    /**
+     * Active configuration profile name, falling back to APP_NAME.
+     */
+    public static function defaultProjectName(): string
+    {
+        try {
+            $active = DB::connection('system')
+                ->table('configuration_profiles')
+                ->where('is_active', true)
+                ->orderBy('uid')
+                ->value('profile_name');
+
+            if (is_string($active) && trim($active) !== '') {
+                return trim($active);
+            }
+        } catch (\Throwable $e) {
+            // Fall through to app name.
+        }
+
+        return trim((string) config('app.name', 'POS PHP')) ?: 'POS PHP';
+    }
+
     public function userRoles()
     {
         return $this->hasMany(UserRole::class, 'user_uid', 'uid');
@@ -60,7 +103,7 @@ class User extends Authenticatable
         static $hasTable = null;
         if ($hasTable === null) {
             try {
-                $hasTable = Schema::hasTable('user_roles');
+                $hasTable = Schema::connection($this->getConnectionName() ?: 'system')->hasTable('user_roles');
             } catch (\Throwable $e) {
                 $hasTable = false;
             }
@@ -141,7 +184,7 @@ class User extends Authenticatable
         $this->role_name = AppRoles::primary($roles);
         $this->save();
 
-        if (!Schema::hasTable('user_roles')) {
+        if (!Schema::connection($this->getConnectionName() ?: 'system')->hasTable('user_roles')) {
             return;
         }
 

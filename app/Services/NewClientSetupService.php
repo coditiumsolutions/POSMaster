@@ -66,8 +66,12 @@ class NewClientSetupService
             return 'Set Hostinger SSH key path (NEW_SETUP_HOSTINGER_SSH_KEY or .secrets/hostinger-ssh.env).';
         }
 
-        return 'Set NEW_SETUP_HOSTINGER_API_TOKEN (or .secrets/hostinger-api.token), '
-            . 'or keep the Cursor Hostinger MCP bridge running on your local PC.';
+        if ((string) config('new_setup.hostinger.api_token', '') === '') {
+            return 'Paste your Hostinger API token in the box below (hPanel → Profile → API). '
+                . 'Without it, New Setup cannot create websites/databases.';
+        }
+
+        return 'Hostinger New Setup looks ready.';
     }
 
     public function needsHostingerApiToken(): bool
@@ -102,7 +106,8 @@ class NewClientSetupService
 
         $pairs = [
             'NEW_SETUP_PROVIDER' => 'hostinger',
-            'NEW_SETUP_HOSTINGER_LOCAL' => 'true',
+            // Local PC uses SSH deploy; do not force LOCAL=true (that is for PHP running on Hostinger).
+            'NEW_SETUP_HOSTINGER_LOCAL' => HostingerSshClient::detectLocalMode() ? 'true' : 'false',
             'NEW_SETUP_HOSTINGER_MCP_BRIDGE' => 'false',
             'NEW_SETUP_HOSTINGER_USERNAME' => (string) config('new_setup.hostinger.username', 'u627902364'),
             'NEW_SETUP_HOSTINGER_ORDER_ID' => (string) ((int) config('new_setup.hostinger.order_id', 1010329424)),
@@ -344,6 +349,9 @@ class NewClientSetupService
 
         $steps = [];
         $createdWebsiteThisRun = false;
+        $createdDatabaseThisRun = false;
+        $fullDbName = $username . '_' . $dbNameShort;
+        $readyCheck = fn (): bool => $ssh->directoryExists($domainRoot);
 
         try {
         // 1) Website — create new, or resume an incomplete empty shell from a previous failed attempt
@@ -354,14 +362,14 @@ class NewClientSetupService
                 );
             }
             $steps[] = "Resuming incomplete Hostinger website {$fullDomain} (empty shell from a previous attempt)…";
-            $api->waitForWebsiteReady($fullDomain);
+            $api->waitForWebsiteReady($fullDomain, 240, $readyCheck);
             $steps[] = "Website ready: https://{$fullDomain}";
         } else {
             $steps[] = "Creating Hostinger website {$fullDomain}…";
             $api->startWebsiteSetup($orderId, $fullDomain);
             $createdWebsiteThisRun = true;
             $steps[] = 'Website setup started; waiting until ready…';
-            $api->waitForWebsiteReady($fullDomain);
+            $api->waitForWebsiteReady($fullDomain, 240, $readyCheck);
             $steps[] = "Website ready: https://{$fullDomain}";
         }
 
@@ -369,10 +377,26 @@ class NewClientSetupService
         $prefixedGuess = $username . '_' . $dbNameShort;
         $fullDbName = $prefixedGuess;
         $fullDbUser = $username . '_' . $dbUserShort;
-        if ($api->databaseExists($username, $prefixedGuess) || $api->databaseExists($username, $dbNameShort)) {
-            $fullDbName = $api->resolveFullDatabaseName($username, $dbNameShort);
+        if ($api->databaseExists($username, $prefixedGuess)) {
+            $fullDbName = $prefixedGuess;
+            $steps[] = "Reusing existing database: {$fullDbName}";
+            // Orphan DBs from failed runs keep the old password — sync to the form password.
+            try {
+                $api->changeDatabasePassword($username, $fullDbName, $dbPassword);
+                $steps[] = 'Database password reset to match this setup.';
+            } catch (Throwable $e) {
+                $steps[] = 'Database password reset skipped: ' . $e->getMessage();
+            }
+        } elseif ($api->databaseExists($username, $dbNameShort)) {
+            $fullDbName = $dbNameShort;
             $fullDbUser = $username . '_' . $dbUserShort;
             $steps[] = "Reusing existing database: {$fullDbName}";
+            try {
+                $api->changeDatabasePassword($username, $fullDbName, $dbPassword);
+                $steps[] = 'Database password reset to match this setup.';
+            } catch (Throwable $e) {
+                $steps[] = 'Database password reset skipped: ' . $e->getMessage();
+            }
         } else {
             $steps[] = 'Creating MySQL database on Hostinger…';
             try {
@@ -381,11 +405,13 @@ class NewClientSetupService
                 // Roll back empty website so the same subdomain can be retried cleanly
                 throw $e;
             }
-            $fullDbName = $api->resolveFullDatabaseName($username, $dbNameShort);
+            $createdDatabaseThisRun = true;
+            $fullDbName = $prefixedGuess;
             $fullDbUser = $username . '_' . $dbUserShort;
-            if (!$api->databaseExists($username, $fullDbName)) {
-                $fullDbName = $prefixedGuess;
-                $fullDbUser = $username . '_' . $dbUserShort;
+            if (!$api->waitForDatabaseReady($username, $fullDbName, 90)) {
+                // Rare: Hostinger returns a non-prefixed name
+                $resolved = $api->resolveFullDatabaseName($username, $dbNameShort);
+                $fullDbName = $resolved;
             }
             $steps[] = "Database created: {$fullDbName}";
         }
@@ -393,6 +419,8 @@ class NewClientSetupService
         try {
             $api->allowRemoteDatabaseAccess($username, $fullDbName, '%');
             $steps[] = 'Remote DB access allowed (for schema seed).';
+            // Give Hostinger a moment to apply remote grants before external PDO.
+            usleep(1500000);
         } catch (Throwable $e) {
             $steps[] = 'Remote DB access skipped: ' . $e->getMessage();
         }
@@ -461,7 +489,8 @@ class NewClientSetupService
             $adminUser,
             $adminPassword,
             $externalHost,
-            $externalPort
+            $externalPort,
+            $ssh
         );
         $steps[] = 'Blank starter data ready.';
 
@@ -521,11 +550,46 @@ class NewClientSetupService
                 }
             }
 
+            // Drop orphan DB created in this run so retry does not hit stale credentials.
+            if (!empty($createdDatabaseThisRun) && !empty($fullDbName) && !$this->isProtectedHostingerDatabase($fullDbName)) {
+                try {
+                    if ($api->databaseExists($username, $fullDbName)) {
+                        $api->deleteDatabase($username, $fullDbName);
+                    }
+                } catch (Throwable $dbRollbackError) {
+                    throw new RuntimeException(
+                        $e->getMessage()
+                        . ' Also failed to remove orphan database '
+                        . $fullDbName
+                        . ': '
+                        . $dbRollbackError->getMessage()
+                        . ' Delete it in hPanel, then retry.',
+                        0,
+                        $e
+                    );
+                }
+            }
+
             $extra = $shouldRollback
                 ? ' The empty Hostinger website was removed so you can retry the same subdomain.'
                 : '';
             throw new RuntimeException($e->getMessage() . $extra, 0, $e);
         }
+    }
+
+    protected function isProtectedHostingerDatabase(string $fullDbName): bool
+    {
+        $protected = [
+            'u627902364_posmaster',
+            'u627902364_poultry',
+            'u627902364_pharmacy',
+            'u627902364_MedicalStore',
+            'u627902364_Shahzad',
+            'u627902364_db_rms',
+            'u627902364_ride',
+        ];
+
+        return in_array($fullDbName, $protected, true);
     }
 
     /**
@@ -546,12 +610,18 @@ class NewClientSetupService
             throw new RuntimeException('Database password must include at least one symbol (e.g. ! @ # $).');
         }
 
+        // Skip slow breach lookup for the configured default New Setup password.
+        $defaultPassword = (string) config('new_setup.default_db_password', '');
+        if ($defaultPassword !== '' && hash_equals($defaultPassword, $password)) {
+            return;
+        }
+
         // Have I Been Pwned k-anonymity check (same class of filter Hostinger uses)
         try {
             $sha1 = strtoupper(sha1($password));
             $prefix = substr($sha1, 0, 5);
             $suffix = substr($sha1, 5);
-            $response = \Illuminate\Support\Facades\Http::timeout(8)
+            $response = \Illuminate\Support\Facades\Http::timeout(3)
                 ->withHeaders(['Add-Padding' => 'true'])
                 ->get('https://api.pwnedpasswords.com/range/' . $prefix);
             if ($response->successful()) {
@@ -616,53 +686,153 @@ class NewClientSetupService
             return;
         }
 
-        $script = <<<'BASH'
+        // From a local PC: ship a tarball (includes vendor) instead of slow git clone + composer.
+        @set_time_limit(0);
+        $this->hostingerDeployCodeViaArchive($ssh, $domainRoot);
+    }
+
+    /**
+     * Package the local master tree and extract it on Hostinger over SCP/SSH.
+     * Avoids remote git clone and composer install (the usual New Setup bottleneck).
+     */
+    protected function hostingerDeployCodeViaArchive(HostingerSshClient $ssh, string $domainRoot): void
+    {
+        $sourceRoot = base_path();
+        if (!is_file($sourceRoot . DIRECTORY_SEPARATOR . 'artisan')) {
+            throw new RuntimeException('Master POSMaster files not found for archive deploy.');
+        }
+        if (!is_dir($sourceRoot . DIRECTORY_SEPARATOR . 'vendor')) {
+            throw new RuntimeException(
+                'Local vendor/ is missing. Run composer install once on this PC before New Setup.'
+            );
+        }
+
+        $stamp = substr(sha1($domainRoot . microtime(true)), 0, 10);
+        $localTar = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'posmaster_deploy_' . $stamp . '.tar.gz';
+        $remoteTar = '/tmp/posmaster_deploy_' . $stamp . '.tar.gz';
+
+        $excludes = [
+            '.git',
+            '.secrets',
+            'node_modules',
+            'public_html',
+            '.idea',
+            '.vscode',
+            '.env',
+            'storage/logs',
+            'storage/framework/cache',
+            'storage/framework/sessions',
+            'storage/framework/views',
+            'bootstrap/cache/*.php',
+        ];
+
+        $cmd = ['tar', '-czf', $localTar, '-C', $sourceRoot];
+        foreach ($excludes as $exclude) {
+            $cmd[] = '--exclude=' . $exclude;
+        }
+        $cmd[] = '.';
+
+        $this->runLocalProcess($cmd, 300, 'TAR');
+
+        try {
+            $ssh->uploadFile($localTar, $remoteTar, 600);
+
+            $script = <<<'BASH'
 set -euo pipefail
 DOMAIN_ROOT=__DOMAIN_ROOT__
-REPO=__REPO__
-BRANCH=__BRANCH__
+REMOTE_TAR=__REMOTE_TAR__
 
 mkdir -p "$DOMAIN_ROOT"
 cd "$DOMAIN_ROOT"
 
 if [ -d public_html ] && [ ! -L public_html ]; then
   rm -rf _panel_public_html_bak
-  mv public_html _panel_public_html_bak
+  mv public_html _panel_public_html_bak || true
 fi
 
-rm -rf _pos_repo
-GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new" git clone --depth 1 --branch "$BRANCH" "$REPO" _pos_repo
+# Clear previous app files but keep panel backups
+find . -mindepth 1 -maxdepth 1 ! -name '_panel_public_html_bak' -exec rm -rf {} +
 
-shopt -s dotglob nullglob
-mv _pos_repo/* .
-rm -rf _pos_repo
+tar -xzf "$REMOTE_TAR" -C "$DOMAIN_ROOT"
+rm -f "$REMOTE_TAR"
 
-rm -rf public_html
-ln -sfn public public_html
-
-mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
+mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs storage/app/public bootstrap/cache
 chmod -R ug+rwx storage bootstrap/cache || true
 
-if [ -f composer.json ]; then
-  if [ ! -d vendor ]; then
-    composer install --no-dev --optimize-autoloader --no-interaction 2>&1 || composer2 install --no-dev --optimize-autoloader --no-interaction 2>&1 || true
-  fi
+# Hostinger cannot symlink; publish a real public_html from public/
+rm -rf public_html
+mkdir -p public_html
+if command -v rsync >/dev/null 2>&1; then
+  rsync -a public/ public_html/
+else
+  cp -a public/. public_html/
 fi
 
 echo DEPLOY_OK
 BASH;
+            $script = str_replace(
+                ['__DOMAIN_ROOT__', '__REMOTE_TAR__'],
+                [$domainRoot, $remoteTar],
+                $script
+            );
+            $remoteScript = '/tmp/posmaster_extract_' . $stamp . '.sh';
+            $ssh->uploadString($remoteScript, $script);
+            $out = $ssh->run('bash ' . escapeshellarg($remoteScript) . '; rm -f ' . escapeshellarg($remoteScript), 300);
+            if (!str_contains($out, 'DEPLOY_OK')) {
+                throw new RuntimeException('Hostinger archive deploy did not complete cleanly: ' . trim($out));
+            }
+        } finally {
+            @unlink($localTar);
+        }
+    }
 
-        $script = str_replace(
-            ['__DOMAIN_ROOT__', '__REPO__', '__BRANCH__'],
-            [$domainRoot, $gitRepo, $gitBranch],
-            $script
-        );
+    /**
+     * @param  list<string>  $cmd
+     */
+    protected function runLocalProcess(array $cmd, int $timeoutSeconds, string $label): void
+    {
+        if (!function_exists('proc_open')) {
+            throw new RuntimeException("{$label} requires proc_open on this PHP.");
+        }
 
-        $remotePath = '/tmp/posmaster_deploy_' . substr(sha1($domainRoot), 0, 10) . '.sh';
-        $ssh->uploadString($remotePath, $script);
-        $out = $ssh->run('bash ' . escapeshellarg($remotePath) . '; rm -f ' . escapeshellarg($remotePath), 900);
-        if (!str_contains($out, 'DEPLOY_OK')) {
-            throw new RuntimeException('Hostinger code deploy did not complete cleanly: ' . trim($out));
+        $descriptor = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+        $process = proc_open($cmd, $descriptor, $pipes, null, null, ['bypass_shell' => true]);
+        if (!is_resource($process)) {
+            throw new RuntimeException("Unable to start {$label} process.");
+        }
+
+        fclose($pipes[0]);
+        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($pipes[2], false);
+
+        $stdout = '';
+        $stderr = '';
+        $start = time();
+        while (true) {
+            $stdout .= stream_get_contents($pipes[1]) ?: '';
+            $stderr .= stream_get_contents($pipes[2]) ?: '';
+            $status = proc_get_status($process);
+            if (!$status['running']) {
+                break;
+            }
+            if ((time() - $start) > $timeoutSeconds) {
+                proc_terminate($process, 9);
+                throw new RuntimeException("{$label} timed out.");
+            }
+            usleep(100000);
+        }
+        $stdout .= stream_get_contents($pipes[1]) ?: '';
+        $stderr .= stream_get_contents($pipes[2]) ?: '';
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $code = proc_close($process);
+        if ($code !== 0) {
+            $detail = trim($stderr !== '' ? $stderr : $stdout);
+            throw new RuntimeException("{$label} failed: " . ($detail !== '' ? $detail : "exit {$code}"));
         }
     }
 
@@ -927,45 +1097,145 @@ BASH;
         string $externalHost,
         int $externalPort
     ): void {
-        try {
-            $dsn = "mysql:host={$externalHost};port={$externalPort};dbname={$dbName};charset=utf8mb4";
-            $pdo = new PDO($dsn, $dbUser, $dbPassword, [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_TIMEOUT => 30,
-            ]);
-            $parts = preg_split('/;\s*\n/', $sql) ?: [];
-            foreach ($parts as $part) {
-                $stmt = trim($part);
-                if ($stmt === '' || str_starts_with($stmt, '--')) {
-                    continue;
-                }
-                $pdo->exec($stmt);
-            }
+        $pdoErrors = [];
 
-            return;
-        } catch (Throwable $e) {
-            // Fall back to server-side mysql with defaults file + --skip-sandbox
-            // (Hostinger CLI defaults to sandbox which blocks file redirects.)
+        // 1) Prefer external MySQL host from this machine (after remote access grant).
+        foreach (array_unique([$externalHost, 'srv547.hstgr.io']) as $host) {
+            if ($host === '' || $host === '127.0.0.1' || strcasecmp($host, 'localhost') === 0) {
+                continue;
+            }
+            try {
+                $this->execSqlViaPdo($host, $externalPort, $dbName, $dbUser, $dbPassword, $sql);
+                return;
+            } catch (Throwable $e) {
+                $pdoErrors[] = "{$host}: " . $e->getMessage();
+            }
         }
 
-        $remoteSql = '/tmp/posmaster_schema_' . substr(sha1($dbName), 0, 10) . '.sql';
-        $remoteCnf = '/tmp/posmaster_my_' . substr(sha1($dbName), 0, 10) . '.cnf';
-        $ssh->uploadString($remoteSql, $sql);
-        $cnf = "[client]\nhost=127.0.0.1\nport=3306\nuser={$dbUser}\npassword={$dbPassword}\n";
-        $ssh->uploadString($remoteCnf, $cnf);
-        $safe = 'mysql --defaults-extra-file=' . $this->bashQuote($remoteCnf)
-            . ' --skip-sandbox --protocol=TCP '
-            . $this->bashQuote($dbName)
-            . ' < ' . $this->bashQuote($remoteSql)
-            . '; ec=$?; rm -f ' . $this->bashQuote($remoteSql) . ' ' . $this->bashQuote($remoteCnf)
-            . '; exit $ec';
+        // 2) Server-side PHP PDO to 127.0.0.1 — reliable on Hostinger.
+        // Do NOT use mysql CLI: ~/.my.cnf overrides --defaults-extra-file and can force a dead user@::1.
         try {
-            $ssh->run('bash -lc ' . $this->bashQuote($safe), 600);
+            $this->importSqlViaRemotePhpPdo($ssh, $dbName, $dbUser, $dbPassword, $sql);
+            return;
         } catch (Throwable $e2) {
-            throw new RuntimeException(
-                'Could not import schema into Hostinger database. '
-                . 'External PDO failed and SSH mysql failed: ' . $e2->getMessage()
-            );
+            $pdoErrors[] = 'SSH PHP PDO: ' . $e2->getMessage();
+        }
+
+        // 3) Last resort: mysql CLI with --defaults-file (ignores ~/.my.cnf) + TCP 127.0.0.1
+        try {
+            $remoteSql = '/tmp/posmaster_schema_' . substr(sha1($dbName), 0, 10) . '.sql';
+            $remoteCnf = '/tmp/posmaster_my_' . substr(sha1($dbName), 0, 10) . '.cnf';
+            $ssh->uploadString($remoteSql, $sql);
+            $cnf = "[client]\nhost=127.0.0.1\nport=3306\nuser={$dbUser}\npassword=\""
+                . str_replace(['\\', '"'], ['\\\\', '\\"'], $dbPassword)
+                . "\"\n";
+            $ssh->uploadString($remoteCnf, $cnf);
+            $safe = 'mysql --defaults-file=' . $this->bashQuote($remoteCnf)
+                . ' --skip-sandbox --protocol=TCP '
+                . $this->bashQuote($dbName)
+                . ' < ' . $this->bashQuote($remoteSql)
+                . '; ec=$?; rm -f ' . $this->bashQuote($remoteSql) . ' ' . $this->bashQuote($remoteCnf)
+                . '; exit $ec';
+            $ssh->run('bash -lc ' . $this->bashQuote($safe), 600);
+            return;
+        } catch (Throwable $e3) {
+            $pdoErrors[] = 'SSH mysql CLI: ' . $e3->getMessage();
+        }
+
+        throw new RuntimeException(
+            'Could not import schema into Hostinger database. '
+            . implode(' | ', $pdoErrors)
+        );
+    }
+
+    protected function execSqlViaPdo(
+        string $host,
+        int $port,
+        string $dbName,
+        string $dbUser,
+        string $dbPassword,
+        string $sql
+    ): void {
+        $dsn = "mysql:host={$host};port={$port};dbname={$dbName};charset=utf8mb4";
+        $pdo = new PDO($dsn, $dbUser, $dbPassword, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_TIMEOUT => 30,
+        ]);
+        $parts = preg_split('/;\s*\n/', $sql) ?: [];
+        foreach ($parts as $part) {
+            $stmt = trim($part);
+            if ($stmt === '' || str_starts_with($stmt, '--')) {
+                continue;
+            }
+            $pdo->exec($stmt);
+        }
+    }
+
+    /**
+     * Import SQL on the Hostinger box via PHP PDO (avoids broken mysql CLI / ~/.my.cnf).
+     */
+    protected function importSqlViaRemotePhpPdo(
+        HostingerSshClient $ssh,
+        string $dbName,
+        string $dbUser,
+        string $dbPassword,
+        string $sql
+    ): void {
+        $id = substr(sha1($dbName . microtime(true)), 0, 10);
+        $remoteSql = '/tmp/posmaster_schema_' . $id . '.sql';
+        $remotePhp = '/tmp/posmaster_import_' . $id . '.php';
+        $ssh->uploadString($remoteSql, $sql);
+
+        $php = <<<'PHP'
+<?php
+declare(strict_types=1);
+$host = '127.0.0.1';
+$port = 3306;
+$db = getenv('PM_DB') ?: '';
+$user = getenv('PM_USER') ?: '';
+$pass = getenv('PM_PASS') ?: '';
+$sqlFile = getenv('PM_SQL') ?: '';
+if ($db === '' || $user === '' || $sqlFile === '' || !is_file($sqlFile)) {
+    fwrite(STDERR, "Missing import env/files\n");
+    exit(2);
+}
+$pdo = new PDO(
+    "mysql:host={$host};port={$port};dbname={$db};charset=utf8mb4",
+    $user,
+    $pass,
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 60]
+);
+$sql = file_get_contents($sqlFile);
+if ($sql === false) {
+    fwrite(STDERR, "Cannot read SQL file\n");
+    exit(3);
+}
+$parts = preg_split('/;\s*\n/', $sql) ?: [];
+$n = 0;
+foreach ($parts as $part) {
+    $stmt = trim($part);
+    if ($stmt === '' || str_starts_with($stmt, '--')) {
+        continue;
+    }
+    $pdo->exec($stmt);
+    $n++;
+}
+echo "imported_statements={$n}\n";
+PHP;
+        $ssh->uploadString($remotePhp, $php);
+
+        $env = 'PM_DB=' . $this->bashQuote($dbName)
+            . ' PM_USER=' . $this->bashQuote($dbUser)
+            . ' PM_PASS=' . $this->bashQuote($dbPassword)
+            . ' PM_SQL=' . $this->bashQuote($remoteSql);
+        $cmd = $env . ' php ' . $this->bashQuote($remotePhp)
+            . '; ec=$?; rm -f ' . $this->bashQuote($remoteSql) . ' ' . $this->bashQuote($remotePhp)
+            . '; exit $ec';
+
+        try {
+            $ssh->run('bash -lc ' . $this->bashQuote($cmd), 600);
+        } catch (Throwable $e) {
+            throw new RuntimeException('Remote PHP PDO import failed: ' . $e->getMessage(), 0, $e);
         }
     }
 
@@ -982,29 +1252,164 @@ BASH;
         string $adminUser,
         string $adminPassword,
         string $externalHost,
-        int $externalPort
+        int $externalPort,
+        ?HostingerSshClient $ssh = null
     ): void {
-        // Prefer external host (remote access). Fall back to localhost via SSH-imported seed SQL if PDO fails.
-        try {
-            $dsn = "mysql:host={$externalHost};port={$externalPort};dbname={$dbName};charset=utf8mb4";
-            $pdo = new PDO($dsn, $user, $password, [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_TIMEOUT => 20,
-            ]);
-            $this->seedBlankDatabaseWithPdo($pdo, $projectName, $adminUser, $adminPassword);
-            return;
-        } catch (Throwable $e) {
-            // Fall through to local connection using same credentials if app DB host already is Hostinger
+        $errors = [];
+
+        // Prefer external host (remote access).
+        foreach (array_unique([$externalHost, 'srv547.hstgr.io']) as $host) {
+            if ($host === '' || $host === '127.0.0.1' || strcasecmp($host, 'localhost') === 0) {
+                continue;
+            }
+            try {
+                $dsn = "mysql:host={$host};port={$externalPort};dbname={$dbName};charset=utf8mb4";
+                $pdo = new PDO($dsn, $user, $password, [
+                    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                    PDO::ATTR_TIMEOUT => 20,
+                ]);
+                $this->seedBlankDatabaseWithPdo($pdo, $projectName, $adminUser, $adminPassword);
+                return;
+            } catch (Throwable $e) {
+                $errors[] = "{$host}: " . $e->getMessage();
+            }
         }
 
+        // Local app connection (when this machine already talks to Hostinger MySQL)
         try {
             $this->seedBlankDatabase($dbName, $user, $password, $projectName, $adminUser, $adminPassword);
+            return;
         } catch (Throwable $e) {
-            throw new RuntimeException(
-                'Could not seed new Hostinger database. Ensure remote MySQL access is allowed. Detail: ' . $e->getMessage()
-            );
+            $errors[] = 'local: ' . $e->getMessage();
         }
+
+        // Server-side PHP seed via SSH (same approach as schema import)
+        if ($ssh !== null && !$ssh->isLocalMode()) {
+            try {
+                $this->seedBlankDatabaseViaRemotePhpPdo(
+                    $ssh,
+                    $dbName,
+                    $user,
+                    $password,
+                    $projectName,
+                    $adminUser,
+                    $adminPassword
+                );
+                return;
+            } catch (Throwable $e) {
+                $errors[] = 'SSH PHP seed: ' . $e->getMessage();
+            }
+        }
+
+        throw new RuntimeException(
+            'Could not seed new Hostinger database. Detail: ' . implode(' | ', $errors)
+        );
+    }
+
+    protected function seedBlankDatabaseViaRemotePhpPdo(
+        HostingerSshClient $ssh,
+        string $dbName,
+        string $user,
+        string $password,
+        string $projectName,
+        string $adminUser,
+        string $adminPassword
+    ): void {
+        $id = substr(sha1($dbName . 'seed' . microtime(true)), 0, 10);
+        $remotePhp = '/tmp/posmaster_seed_' . $id . '.php';
+        $hash = password_hash($adminPassword, PASSWORD_BCRYPT);
+        $now = date('Y-m-d H:i:s');
+        $emailLocal = 'admin@' . Str::slug($projectName, '') . '.local';
+        $role = AppRoles::Software;
+
+        $php = <<<'PHP'
+<?php
+declare(strict_types=1);
+$host = '127.0.0.1';
+$port = 3306;
+$db = getenv('PM_DB') ?: '';
+$user = getenv('PM_USER') ?: '';
+$pass = getenv('PM_PASS') ?: '';
+$project = getenv('PM_PROJECT') ?: 'POS';
+$admin = getenv('PM_ADMIN') ?: 'Admin';
+$hash = getenv('PM_HASH') ?: '';
+$email = getenv('PM_EMAIL') ?: 'admin@local';
+$role = getenv('PM_ROLE') ?: 'Software';
+$now = getenv('PM_NOW') ?: date('Y-m-d H:i:s');
+$pdo = new PDO("mysql:host={$host};port={$port};dbname={$db};charset=utf8mb4", $user, $pass, [
+    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+    PDO::ATTR_TIMEOUT => 30,
+]);
+$has = function (string $table) use ($pdo): bool {
+    $stmt = $pdo->query('SHOW TABLES LIKE ' . $pdo->quote($table));
+    return $stmt && $stmt->fetchColumn() !== false;
+};
+if ($has('branches')) {
+    $pdo->exec("INSERT INTO branches (branch_code, branch_name, address, city, contact_person, mobile_no, is_active, created_date)
+        VALUES ('MAIN', 'Main Branch', 'Main Street', 'City', 'Admin', '0300-0000000', 1, " . $pdo->quote($now) . ')');
+}
+if ($has('users')) {
+    $stmt = $pdo->prepare('INSERT INTO users (user_name, full_name, password_hash, email, role_name, branch, is_active, created_date)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?)');
+    $stmt->execute([$admin, $project . ' Admin', $hash, $email, $role, 'Main Branch', $now]);
+    $userId = (int) $pdo->lastInsertId();
+    if ($userId > 0 && $has('user_roles')) {
+        $roleStmt = $pdo->prepare('INSERT INTO user_roles (user_uid, role_name, created_date) VALUES (?, ?, ?)');
+        $roleStmt->execute([$userId, $role, $now]);
+    }
+}
+if ($has('warehouses')) {
+    $pdo->exec("INSERT INTO warehouses (warehouse_code, warehouse_name, location, contact_person, mobile_no, is_active, created_date)
+        VALUES ('WH01', 'Main Warehouse', 'Main Branch', 'Admin', '0300-0000000', 1, " . $pdo->quote($now) . ')');
+}
+if ($has('terminals')) {
+    $pdo->exec("INSERT INTO terminals (terminal_code, terminal_name, location, is_active, created_date)
+        VALUES ('T01', 'Terminal 1', 'Counter 1', 1, " . $pdo->quote($now) . ')');
+}
+if ($has('payment_methods')) {
+    $stmt = $pdo->prepare('INSERT INTO payment_methods (payment_method_name, is_active) VALUES (?, 1)');
+    foreach (['Cash', 'Credit Card', 'Bank Transfer', 'Mobile Payment'] as $method) {
+        $stmt->execute([$method]);
+    }
+}
+if ($has('product_units')) {
+    $stmt = $pdo->prepare('INSERT INTO product_units (unit_code, unit_name, is_active) VALUES (?, ?, 1)');
+    foreach ([['PC', 'Piece'], ['KG', 'Kilogram'], ['LTR', 'Liter'], ['BOX', 'Box']] as [$code, $name]) {
+        $stmt->execute([$code, $name]);
+    }
+}
+if ($has('product_categories')) {
+    $pdo->exec("INSERT INTO product_categories (category_code, category_name, description, is_active, created_date)
+        VALUES ('GEN', 'General', 'General Products', 1, " . $pdo->quote($now) . ')');
+}
+if ($has('configurations')) {
+    $stmt = $pdo->prepare('INSERT INTO configurations (config_key, config_value) VALUES (?, ?)');
+    foreach ([
+        ['system.top_navbar_title', $project],
+        ['system.print_slip_heading', $project],
+        ['system.print_slip_phone', ''],
+        ['system.print_slip_image', ''],
+    ] as [$key, $value]) {
+        try { $stmt->execute([$key, $value]); } catch (Throwable $e) {}
+    }
+}
+echo "seed_ok\n";
+PHP;
+        $ssh->uploadString($remotePhp, $php);
+        $env = 'PM_DB=' . $this->bashQuote($dbName)
+            . ' PM_USER=' . $this->bashQuote($user)
+            . ' PM_PASS=' . $this->bashQuote($password)
+            . ' PM_PROJECT=' . $this->bashQuote($projectName)
+            . ' PM_ADMIN=' . $this->bashQuote($adminUser)
+            . ' PM_HASH=' . $this->bashQuote($hash)
+            . ' PM_EMAIL=' . $this->bashQuote($emailLocal)
+            . ' PM_ROLE=' . $this->bashQuote($role)
+            . ' PM_NOW=' . $this->bashQuote($now);
+        $cmd = $env . ' php ' . $this->bashQuote($remotePhp)
+            . '; ec=$?; rm -f ' . $this->bashQuote($remotePhp)
+            . '; exit $ec';
+        $ssh->run('bash -lc ' . $this->bashQuote($cmd), 180);
     }
 
     protected function seedBlankDatabaseWithPdo(
@@ -1098,7 +1503,7 @@ BASH;
         if ($projectName === '' || strlen($projectName) > 80) {
             throw new RuntimeException('Project name is required (max 80 characters).');
         }
-        if (!preg_match('/^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$/', $subdomain)) {
+        if (!preg_match('/^[a-z0-9]+(-[a-z0-9]+)*$/', $subdomain) || strlen($subdomain) > 40) {
             throw new RuntimeException('Subdomain must be lowercase letters, numbers, and hyphens only.');
         }
         $reserved = array_map('strtolower', (array) config('new_setup.reserved_subdomains', []));

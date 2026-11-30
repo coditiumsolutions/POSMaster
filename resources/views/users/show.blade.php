@@ -39,6 +39,15 @@
                 <div class="invoice-meta-field">{{ $user->terminal_name ?: '—' }}</div>
             </div>
             <div class="invoice-meta-row">
+                <div class="invoice-meta-title">Project Name</div>
+                <div class="invoice-meta-field" style="grid-column: 2 / -1;">
+                    {{ $user->project_name ?: $user->effectiveProjectName() }}
+                    @if(!$user->project_name)
+                        <span class="text-muted">(default)</span>
+                    @endif
+                </div>
+            </div>
+            <div class="invoice-meta-row">
                 <div class="invoice-meta-title">Mobile</div>
                 <div class="invoice-meta-field">{{ $user->mobile_no ?: '—' }}</div>
                 <div class="invoice-meta-title">Email</div>

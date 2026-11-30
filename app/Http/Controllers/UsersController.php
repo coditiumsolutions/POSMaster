@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Models\Branch;
+use App\Models\ConfigurationProfile;
 use App\Models\SalesInvoice;
 use App\Services\AppRoles;
 use Illuminate\Database\QueryException;
@@ -84,6 +85,7 @@ class UsersController extends Controller
         unset($validated['password']);
         $validated['role_name'] = AppRoles::primary($roleList);
         $validated['is_active'] = $request->boolean('is_active', true);
+        $validated['project_name'] = $this->normalizeProjectName($validated['project_name'] ?? null);
         $validated['created_date'] = now();
 
         try {
@@ -116,8 +118,21 @@ class UsersController extends Controller
         $roles = AppRoles::all();
         $roleLabels = AppRoles::labels();
         $selectedRoles = old('roles', $user->roleNames());
+        $defaultProjectName = User::defaultProjectName();
+        $profiles = ConfigurationProfile::query()
+            ->orderByDesc('is_active')
+            ->orderBy('profile_name')
+            ->get(['uid', 'profile_name', 'is_active']);
 
-        return view('users.edit', compact('user', 'branches', 'roles', 'roleLabels', 'selectedRoles'));
+        return view('users.edit', compact(
+            'user',
+            'branches',
+            'roles',
+            'roleLabels',
+            'selectedRoles',
+            'defaultProjectName',
+            'profiles'
+        ));
     }
 
     public function update(Request $request, $uid)
@@ -138,6 +153,7 @@ class UsersController extends Controller
         unset($validated['password']);
         $validated['role_name'] = AppRoles::primary($roleList);
         $validated['is_active'] = $request->boolean('is_active', true);
+        $validated['project_name'] = $this->normalizeProjectName($validated['project_name'] ?? null);
         $validated['updated_date'] = now();
 
         try {
@@ -199,7 +215,7 @@ class UsersController extends Controller
 
     private function userRules(?int $ignoreUid = null): array
     {
-        $usernameUnique = Rule::unique('users', 'user_name');
+        $usernameUnique = Rule::unique(User::class, 'user_name');
         if ($ignoreUid !== null) {
             $usernameUnique->ignore($ignoreUid, 'uid');
         }
@@ -215,6 +231,7 @@ class UsersController extends Controller
             'user_type' => ['nullable', 'string', 'max:50'],
             'terminal_name' => ['nullable', 'string', 'max:100'],
             'branch' => ['nullable', 'string', 'max:150'],
+            'project_name' => ['nullable', 'string', 'max:150'],
             'is_active' => ['nullable', 'boolean'],
         ];
     }
@@ -238,7 +255,15 @@ class UsersController extends Controller
             'roles.*.in' => 'One of the selected roles is invalid.',
             'branch.max' => 'Branch name cannot be longer than 150 characters.',
             'terminal_name.max' => 'Terminal name cannot be longer than 100 characters.',
+            'project_name.max' => 'Project name cannot be longer than 150 characters.',
         ];
+    }
+
+    private function normalizeProjectName(mixed $value): ?string
+    {
+        $name = trim((string) ($value ?? ''));
+
+        return $name !== '' ? $name : null;
     }
 
     /** @return list<string> */

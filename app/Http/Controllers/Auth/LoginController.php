@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\AspNetIdentityPasswordHasher;
+use App\Support\ActiveDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -17,12 +18,8 @@ class LoginController extends Controller
             return redirect()->route('pos.cash');
         }
 
-        // Avoid 419 from cached login HTML / stale CSRF session in the browser.
-        if (!$request->session()->isStarted()) {
-            $request->session()->start();
-        }
-        $request->session()->regenerateToken();
-
+        // Keep the existing session CSRF token stable across duplicate GETs
+        // (browser prefetch / double load). Regenerating here caused 419 Page Expired.
         return response()
             ->view('auth.login')
             ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
@@ -56,6 +53,9 @@ class LoginController extends Controller
 
             $user->last_login_date = now();
             $user->save();
+
+            // Load this user's configuration profile (or the default active one).
+            ActiveDatabase::applyFromProjectName($user->project_name);
 
             return redirect()->intended(route('pos.cash'));
         }

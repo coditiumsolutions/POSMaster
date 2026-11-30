@@ -25,14 +25,20 @@ class ConfigurationsController extends Controller
 
     public function index()
     {
+        // Ensure the page reflects the Active profile (not a stale project_name override).
+        ActiveDatabase::clearProfileCache();
+        ActiveDatabase::applyFromActiveProfile();
+
         $profiles = ConfigurationProfile::with('configurations')
             ->orderByDesc('is_active')
             ->orderBy('profile_name')
             ->get();
 
         $runtimeDb = ActiveDatabase::runtimeSummary();
+        $activeProfile = $profiles->firstWhere('is_active', true);
+        $userProject = auth()->user()->project_name ?? null;
 
-        return view('configurations.index', compact('profiles', 'runtimeDb'));
+        return view('configurations.index', compact('profiles', 'runtimeDb', 'activeProfile', 'userProject'));
     }
 
     public function create()
@@ -71,7 +77,9 @@ class ConfigurationsController extends Controller
         });
 
         SystemSettings::clearCache();
+        ActiveDatabase::clearProfileCache();
         if (!empty($validated['is_active'])) {
+            $this->alignCurrentUserToProfileName($validated['profile_name']);
             ActiveDatabase::applyFromActiveProfile();
         }
 
@@ -123,7 +131,9 @@ class ConfigurationsController extends Controller
         });
 
         SystemSettings::clearCache();
+        ActiveDatabase::clearProfileCache();
         if ($becameActive) {
+            $this->alignCurrentUserToProfileName($validated['profile_name']);
             ActiveDatabase::applyFromActiveProfile();
         }
 
@@ -158,10 +168,27 @@ class ConfigurationsController extends Controller
             $profile->update(['is_active' => true, 'updated_date' => $now]);
         });
 
-        SystemSettings::clearCache();
-        ActiveDatabase::applyFromActiveProfile();
+        // Keep the signed-in Software/admin account on the activated profile.
+        // Otherwise user.project_name (e.g. LipSip) keeps overriding is_active.
+        $this->alignCurrentUserToProfileName((string) $profile->profile_name);
 
-        return redirect()->route('configurations.index')->with('success', 'Configuration profile activated successfully.');
+        SystemSettings::clearCache();
+        ActiveDatabase::clearProfileCache();
+        $applied = ActiveDatabase::applyFromActiveProfile();
+        $runtime = ActiveDatabase::runtimeSummary();
+
+        $msg = 'Configuration profile "' . $profile->profile_name . '" activated.';
+        if (!$applied || ($runtime['database'] ?? '') !== (string) $profile->db_database) {
+            $msg .= ' Warning: could not switch runtime DB to '
+                . ($profile->db_database ?: '(empty)')
+                . ' — check host/credentials. Currently using '
+                . ($runtime['database'] ?: 'default')
+                . '.';
+        } else {
+            $msg .= ' Runtime DB is now ' . $runtime['database'] . '.';
+        }
+
+        return redirect()->route('configurations.index')->with('success', $msg);
     }
 
     public function deactivate($uid)
@@ -286,5 +313,23 @@ class ConfigurationsController extends Controller
             SystemSettings::PRINT_SLIP_PHONE => 'Print Slip Phone No',
             SystemSettings::PRINT_SLIP_IMAGE => 'Print Slip Image',
         ];
+    }
+
+    private function alignCurrentUserToProfileName(string $profileName): void
+    {
+        $user = auth()->user();
+        if (!$user) {
+            return;
+        }
+
+        try {
+            if (!\Illuminate\Support\Facades\Schema::connection(ActiveDatabase::SYSTEM_CONNECTION)->hasColumn('users', 'project_name')) {
+                return;
+            }
+        } catch (\Throwable $e) {
+            return;
+        }
+
+        $user->forceFill(['project_name' => $profileName])->save();
     }
 }

@@ -33,9 +33,15 @@ class NewSetupController extends Controller
     {
         $this->authorizeMasterSetup();
 
+        // New Setup talks to Hostinger + SCP; default PHP 60s kills the request with no flash message.
+        @ignore_user_abort(true);
+        @ini_set('max_execution_time', '0');
+        @ini_set('max_input_time', '0');
+        @set_time_limit(0);
+
         $validated = $request->validate([
             'project_name' => ['required', 'string', 'max:80'],
-            'subdomain' => ['required', 'string', 'max:40', 'regex:/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/'],
+            'subdomain' => ['required', 'string', 'max:40', 'regex:/^[a-z0-9]+(-[a-z0-9]+)*$/'],
             'database_name' => ['required', 'string', 'max:40', 'regex:/^[A-Za-z0-9_]+$/'],
             'confirm_isolated' => ['accepted'],
         ], [
@@ -53,6 +59,8 @@ class NewSetupController extends Controller
                 'admin_password' => (string) config('new_setup.default_admin_password'),
             ]);
         } catch (Throwable $e) {
+            report($e);
+
             return back()
                 ->withInput()
                 ->withErrors(['setup' => $e->getMessage()]);

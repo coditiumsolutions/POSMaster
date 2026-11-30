@@ -35,9 +35,12 @@ class HostingerApiClient
             return false;
         }
 
+        // Default OFF — the queue bridge only works if a separate Cursor worker is
+        // processing .secrets/hostinger-queue. Without that, New Setup hangs ~7 minutes
+        // then shows "Timed out waiting for Hostinger MCP bridge".
         $flag = env('NEW_SETUP_HOSTINGER_MCP_BRIDGE');
         $enabled = $flag === null || $flag === ''
-            ? true
+            ? false
             : filter_var($flag, FILTER_VALIDATE_BOOLEAN);
 
         return $enabled && is_dir(dirname($this->queueDir));
@@ -114,12 +117,19 @@ class HostingerApiClient
         return array_values(array_filter($res['data'] ?? [], 'is_array'));
     }
 
-    public function waitForWebsiteReady(string $domain, int $timeoutSeconds = 360): void
-    {
+    /**
+     * @param  callable():bool|null  $isFilesystemReady  Optional fast check (e.g. domain root exists over SSH)
+     */
+    public function waitForWebsiteReady(
+        string $domain,
+        int $timeoutSeconds = 240,
+        ?callable $isFilesystemReady = null
+    ): void {
         $deadline = time() + $timeoutSeconds;
         $last = 'unknown';
         $seenInListAt = null;
         $onboardingsUnavailable = false;
+        $pollSeconds = 4;
 
         while (time() < $deadline) {
             $setups = [];
@@ -147,16 +157,31 @@ class HostingerApiClient
                 }
             }
 
-            // Do NOT treat "website listed" as ready — Hostinger lists sites before setup completes.
+            $listed = $this->websiteExists($domain);
+            $fsReady = false;
+            if (is_callable($isFilesystemReady)) {
+                try {
+                    $fsReady = (bool) $isFilesystemReady();
+                } catch (\Throwable $e) {
+                    $fsReady = false;
+                }
+            }
+
+            // Domain root on disk is the practical "ready for deploy" signal.
+            if ($listed && $fsReady) {
+                return;
+            }
+
+            // Do NOT treat "website listed" alone as ready — Hostinger lists sites before setup completes.
             // Only fall back when onboardings has no row left (completed entries can drop) or is down.
-            if ($this->websiteExists($domain)) {
+            if ($listed) {
                 $seenInListAt ??= time();
-                if (!$matched && ($setups === [] || $onboardingsUnavailable) && (time() - $seenInListAt) >= 20) {
+                if (!$matched && ($setups === [] || $onboardingsUnavailable) && (time() - $seenInListAt) >= 8) {
                     return;
                 }
             }
 
-            sleep(12);
+            sleep($pollSeconds);
         }
 
         if ($seenInListAt !== null && $last !== 'failed' && ($last === 'completed' || $last === 'onboardings_unavailable')) {
@@ -164,6 +189,22 @@ class HostingerApiClient
         }
 
         throw new RuntimeException("Timed out waiting for Hostinger website {$domain} (last status: {$last}).");
+    }
+
+    /**
+     * Wait until a newly created database appears in the account list.
+     */
+    public function waitForDatabaseReady(string $username, string $fullDbName, int $timeoutSeconds = 90): bool
+    {
+        $deadline = time() + $timeoutSeconds;
+        while (time() < $deadline) {
+            if ($this->databaseExists($username, $fullDbName)) {
+                return true;
+            }
+            sleep(2);
+        }
+
+        return $this->databaseExists($username, $fullDbName);
     }
 
     /**
@@ -254,6 +295,38 @@ class HostingerApiClient
     }
 
     /**
+     * Reset the database user password (needed when New Setup reuses an orphan DB).
+     *
+     * @return array<string,mixed>
+     */
+    public function changeDatabasePassword(string $username, string $fullDbName, string $password): array
+    {
+        return $this->call(
+            'hosting_databases_change-password',
+            ['username' => $username, 'name' => $fullDbName, 'password' => $password],
+            'PATCH',
+            "/api/hosting/v1/accounts/{$username}/databases/" . rawurlencode($fullDbName) . '/change-password',
+            [],
+            ['password' => $password]
+        );
+    }
+
+    /**
+     * Permanently delete a database (rollback orphan DBs from failed New Setup).
+     *
+     * @return array<string,mixed>
+     */
+    public function deleteDatabase(string $username, string $fullDbName): array
+    {
+        return $this->call(
+            'hosting_databases_delete',
+            ['username' => $username, 'name' => $fullDbName],
+            'DELETE',
+            "/api/hosting/v1/accounts/{$username}/databases/" . rawurlencode($fullDbName)
+        );
+    }
+
+    /**
      * @return array<string,mixed>
      */
     public function deployGitRepository(
@@ -337,7 +410,9 @@ class HostingerApiClient
 
         if (!$this->bridgeEnabled()) {
             throw new RuntimeException(
-                'Hostinger API token is not configured. Set NEW_SETUP_HOSTINGER_API_TOKEN or place it in .secrets/hostinger-api.token'
+                'Hostinger API token is missing. On New Setup, paste a token from '
+                . 'https://hpanel.hostinger.com/profile/api (shown only once), click Save token, then create the project again. '
+                . 'Or set NEW_SETUP_HOSTINGER_API_TOKEN in .env / .secrets/hostinger-api.token.'
             );
         }
 
@@ -409,6 +484,8 @@ class HostingerApiClient
         $response = match ($method) {
             'get' => $pending->get($url, $query),
             'delete' => $pending->delete($url, $query),
+            'patch' => $pending->patch($url, $body ?? []),
+            'put' => $pending->put($url, $body ?? []),
             default => $pending->post($url, $body ?? []),
         };
 

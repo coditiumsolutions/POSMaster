@@ -27,17 +27,24 @@ class AppServiceProvider extends ServiceProvider
         // App UI uses Bootstrap 5; default Tailwind pagination SVGs look broken.
         Paginator::useBootstrapFive();
 
-        // Route all default DB / report queries through the active configuration profile.
-        ActiveDatabase::applyFromActiveProfile();
+        // HTTP requests apply the profile once in UseActiveConfigurationDatabase.
+        // Doing it again here doubles remote MySQL round-trips and makes every page crawl.
+        if ($this->app->runningInConsole()) {
+            ActiveDatabase::applyFromActiveProfile();
+        }
 
         // Business day closes on Pakistan Standard Time (UTC+5).
         $tz = config('app.timezone', 'Asia/Karachi') ?: 'Asia/Karachi';
         date_default_timezone_set($tz);
         Carbon::setLocale(config('app.locale', 'en'));
 
+        // Defer timezone SET until a real DB connection is needed (avoid boot hang).
+        if (!$this->app->runningInConsole()) {
+            return;
+        }
+
         try {
             if (Schema::getConnection()->getDriverName() === 'mysql') {
-                // Align MySQL session clock with Pakistan so NOW()/CURDATE() match the app day.
                 DB::statement("SET time_zone = '+05:00'");
             }
         } catch (\Throwable $e) {

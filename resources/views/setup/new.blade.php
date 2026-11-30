@@ -28,18 +28,24 @@
 @endif
 
 @if(($provider ?? 'hostinger') === 'hostinger' && !empty($showHostingerTokenForm))
-    <div class="border rounded p-3 mb-4 bg-white">
+    <div class="border rounded p-3 mb-4 {{ empty($hostingerTokenSaved) ? 'border-warning' : 'bg-white' }}"
+         style="{{ empty($hostingerTokenSaved) ? 'background:#fff8e6;' : '' }}">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
             <div class="fw-semibold">Hostinger API token</div>
             @if(!empty($hostingerTokenSaved))
                 <span class="badge text-bg-success">Saved on this master site</span>
             @else
-                <span class="badge text-bg-warning">Required</span>
+                <span class="badge text-bg-danger">Required before Create</span>
             @endif
         </div>
         @if(!empty($hostingerTokenSaved))
             <p class="small text-muted mb-2">
                 A token is already stored in this site’s <code>.env</code>. Paste a new one below only if you need to replace it.
+            </p>
+        @else
+            <p class="small mb-2">
+                New Setup talks to Hostinger’s API to create the website and database.
+                Without a token it cannot continue (the old “MCP bridge” path is disabled).
             </p>
         @endif
         <form method="POST" action="{{ route('setup.new.hostinger-token') }}">
@@ -50,15 +56,15 @@
             <div class="input-group">
                 <input id="hostinger_api_token" type="password" name="hostinger_api_token" class="form-control"
                        required minlength="20" maxlength="500" autocomplete="off"
-                       placeholder="Paste token from hPanel → API">
-                <button type="submit" class="btn btn-outline-primary">
+                       placeholder="Paste token from hPanel → Profile → API">
+                <button type="submit" class="btn btn-primary">
                     {{ !empty($hostingerTokenSaved) ? 'Update token' : 'Save token' }}
                 </button>
             </div>
             <div class="form-text">
-                Master only (<code>posmaster.coditium.com</code>). Create a token at
-                <a href="https://hpanel.hostinger.com/api" target="_blank" rel="noopener">hpanel.hostinger.com/api</a>
-                (shown only once). Not used on client sites like medical.
+                Create a token at
+                <a href="https://hpanel.hostinger.com/profile/api" target="_blank" rel="noopener">hpanel.hostinger.com/profile/api</a>
+                (copy it immediately — Hostinger shows it only once), then Save token here, then Create New Project.
             </div>
         </form>
     </div>
@@ -72,7 +78,8 @@
 @else
     <div class="alert alert-info py-2 small">
         Provider: <strong>{{ strtoupper($provider ?? 'hostinger') }}</strong>
-        — creates website + MySQL database, then deploys POSMaster code.
+        — creates website + MySQL database, then deploys POSMaster code
+        (fast archive deploy from this PC; no remote git/composer).
         @if(!empty($hostingerTokenSaved))
             Hostinger API token is configured.
         @endif
@@ -125,7 +132,8 @@
             <div class="input-group">
                 <input id="subdomain" type="text" name="subdomain" class="form-control"
                        value="{{ old('subdomain') }}" placeholder="e.g. alnoor" required maxlength="40"
-                       pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" style="text-transform:lowercase;">
+                       pattern="[a-z0-9]+(-[a-z0-9]+)*" style="text-transform:lowercase;"
+                       title="Lowercase letters, numbers, and hyphens only">
                 <span class="input-group-text">.{{ $baseDomain }}</span>
             </div>
             <div class="form-text">Creates Hostinger site <code>{subdomain}.{{ $baseDomain }}</code>.</div>
@@ -134,7 +142,8 @@
             <label class="form-label" for="database_name">Database name *</label>
             <input id="database_name" type="text" name="database_name" class="form-control"
                    value="{{ old('database_name') }}" placeholder="e.g. pos_alnoor" required maxlength="40"
-                   pattern="[A-Za-z0-9_]+">
+                   pattern="[A-Za-z0-9_]+"
+                   title="Letters, numbers, and underscores only">
             <div class="form-text">Hostinger will prefix with the account username automatically.</div>
         </div>
         <div class="col-md-6">
@@ -156,25 +165,49 @@
                 </label>
             </div>
         </div>
-        <div class="col-12 d-flex gap-2">
+        <div class="col-12 d-flex gap-2 align-items-center flex-wrap">
             <button type="submit" class="btn btn-primary" @disabled(!$configured) id="newSetupSubmit">
                 Create New Project
             </button>
-            <span class="small text-muted align-self-center">This can take several minutes (website + copy + schema).</span>
+            <span class="small text-muted" id="newSetupHint">Usually 1–3 minutes (website + database + file deploy).</span>
+        </div>
+        <div class="col-12 d-none" id="newSetupProgress">
+            <div class="alert alert-warning mb-0 py-2 small">
+                Creating project… keep this tab open. Do not refresh. You will see success or an error when it finishes.
+            </div>
         </div>
     </div>
 </form>
 
 <script>
-document.getElementById('newSetupForm')?.addEventListener('submit', function () {
+(function () {
+    const form = document.getElementById('newSetupForm');
     const btn = document.getElementById('newSetupSubmit');
-    if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Creating… please wait';
-    }
-});
-document.getElementById('subdomain')?.addEventListener('input', function (e) {
-    e.target.value = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '');
-});
+    const hint = document.getElementById('newSetupHint');
+    const progress = document.getElementById('newSetupProgress');
+
+    form?.addEventListener('submit', function () {
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Creating… please wait';
+        }
+        if (hint) hint.textContent = 'Working… this can take a few minutes.';
+        progress?.classList.remove('d-none');
+    });
+
+    // If the browser restores this page from cache after a failed/hung submit, re-enable the button.
+    window.addEventListener('pageshow', function () {
+        if (btn && !btn.dataset.keepDisabled) {
+            btn.disabled = {{ $configured ? 'false' : 'true' }};
+            btn.textContent = 'Create New Project';
+        }
+        progress?.classList.add('d-none');
+        if (hint) hint.textContent = 'Usually 1–3 minutes (website + database + file deploy).';
+    });
+
+    document.getElementById('subdomain')?.addEventListener('input', function (e) {
+        e.target.value = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '');
+    });
+})();
 </script>
 @endsection

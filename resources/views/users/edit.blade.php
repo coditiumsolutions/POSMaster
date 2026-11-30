@@ -90,6 +90,26 @@
                     </div>
                 </div>
                 <div class="invoice-meta-row">
+                    <label class="invoice-meta-title" for="project_name">Project Name</label>
+                    <div class="invoice-meta-field" style="grid-column: 2 / -1;">
+                        <select id="project_name" name="project_name"
+                                class="form-select form-select-sm invoice-meta-input {{ $errors->has('project_name') ? 'is-invalid' : '' }}">
+                            <option value="">Default ({{ $defaultProjectName ?? 'Default Project' }})</option>
+                            @foreach(($profiles ?? []) as $profile)
+                                <option value="{{ $profile->profile_name }}"
+                                    @selected(old('project_name', $user->project_name) === $profile->profile_name)>
+                                    {{ $profile->profile_name }}{{ $profile->is_active ? ' (active default)' : '' }}
+                                </option>
+                            @endforeach
+                        </select>
+                        <div class="form-text">
+                            Loads this configuration profile after login. Leave blank to use the default active profile
+                            (<strong>{{ $defaultProjectName ?? 'Default Project' }}</strong>).
+                        </div>
+                        @error('project_name')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+                    </div>
+                </div>
+                <div class="invoice-meta-row">
                     <label class="invoice-meta-title" for="mobile_no">Mobile</label>
                     <div class="invoice-meta-field">
                         <input id="mobile_no" type="text" name="mobile_no"

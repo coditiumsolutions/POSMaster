@@ -8,14 +8,25 @@
         <div>
             <h1 class="h3 page-heading mb-1">Configuration Profiles</h1>
             <p class="text-muted mb-0">Create multiple system configuration records and keep one active at a time.</p>
-            @if(!empty($runtimeDb['database']))
-                <p class="small text-muted mb-0 mt-1">
-                    Runtime DB (all app + reports):
-                    <strong>{{ $runtimeDb['database'] }}</strong>
-                    @ {{ $runtimeDb['host'] }}{{ !empty($runtimeDb['port']) ? ':' . $runtimeDb['port'] : '' }}
-                    ({{ $runtimeDb['username'] }})
-                </p>
-            @endif
+            <div class="small mt-2 p-2 rounded border bg-light">
+                <div>
+                    Active profile:
+                    <strong class="text-success">{{ $activeProfile->profile_name ?? '—' }}</strong>
+                    @if(!empty($activeProfile?->db_database))
+                        · {{ $activeProfile->db_database }}
+                    @endif
+                </div>
+                <div>
+                    Runtime (this session):
+                    <strong>{{ $runtimeDb['profile_name'] ?? '—' }}</strong>
+                    · DB:
+                    <strong>{{ $runtimeDb['database'] ?? '—' }}</strong>
+                    @ {{ $runtimeDb['host'] ?? '—' }}{{ !empty($runtimeDb['port']) ? ':' . $runtimeDb['port'] : '' }}
+                </div>
+                @if(!empty($userProject))
+                    <div class="text-muted">Your user project_name: <strong>{{ $userProject }}</strong></div>
+                @endif
+            </div>
         </div>
         <a href="{{ route('configurations.create') }}" class="btn btn-primary">Add Configuration Profile</a>
     </div>

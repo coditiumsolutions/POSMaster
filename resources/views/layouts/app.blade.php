@@ -40,10 +40,7 @@
                     <span class="pos-session-item"><span class="pos-session-label">Terminal</span> {{ $user->terminal_name ?? '—' }}</span>
                     <span class="pos-session-item"><span class="pos-session-label">Branch</span> {{ $user->branch ?? '—' }}</span>
                 </div>
-                <form action="{{ route('logout') }}" method="POST" class="d-inline">
-                    @csrf
-                    <button type="submit" class="btn btn-outline-light btn-sm">Logout</button>
-                </form>
+                <a href="{{ route('logout') }}" class="btn btn-outline-light btn-sm">Logout</a>
             </div>
         </header>
 

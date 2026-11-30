@@ -37,15 +37,26 @@ class SystemSettings
             return $fallback;
         }
 
-        return Cache::remember('syscfg.' . $key, 60, function () use ($key, $fallback) {
+        $profileId = ActiveDatabase::currentProfileUid();
+        if ($profileId === null) {
+            try {
+                $profileId = ConfigurationProfile::query()->where('is_active', true)->value('uid');
+                $profileId = $profileId ? (int) $profileId : null;
+            } catch (\Throwable $e) {
+                $profileId = null;
+            }
+        }
+
+        $cacheKey = 'syscfg.' . ($profileId ?? 'default') . '.' . $key;
+
+        return Cache::remember($cacheKey, 60, function () use ($key, $fallback, $profileId) {
             $query = Configuration::query()->where('config_key', $key);
 
             try {
                 $systemSchema = Schema::connection(ActiveDatabase::SYSTEM_CONNECTION);
                 if ($systemSchema->hasColumn('configurations', 'profile_uid') && $systemSchema->hasTable('configuration_profiles')) {
-                    $activeProfileId = ConfigurationProfile::query()->where('is_active', true)->value('uid');
-                    if ($activeProfileId) {
-                        $query->where('profile_uid', $activeProfileId);
+                    if ($profileId) {
+                        $query->where('profile_uid', $profileId);
                     }
                 }
             } catch (\Throwable $e) {
@@ -80,13 +91,31 @@ class SystemSettings
         );
 
         Cache::forget('syscfg.' . $key);
+        Cache::forget('syscfg.default.' . $key);
+        if ($profileId !== null) {
+            Cache::forget('syscfg.' . $profileId . '.' . $key);
+        }
     }
 
     public static function clearCache(): void
     {
+        $profileIds = ['default'];
+        try {
+            $profileIds = array_merge(
+                $profileIds,
+                ConfigurationProfile::query()->pluck('uid')->map(fn ($id) => (string) $id)->all()
+            );
+        } catch (\Throwable $e) {
+        }
+
         foreach (array_keys(self::defaults()) as $key) {
             Cache::forget('syscfg.' . $key);
+            foreach ($profileIds as $profileId) {
+                Cache::forget('syscfg.' . $profileId . '.' . $key);
+            }
         }
+
+        ActiveDatabase::clearProfileCache();
     }
 
     public static function topNavbarTitle(): string

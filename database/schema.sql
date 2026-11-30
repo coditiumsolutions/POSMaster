@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `user_type` varchar(50) DEFAULT NULL,
   `terminal_name` varchar(100) DEFAULT NULL,
   `branch` varchar(150) DEFAULT NULL,
+  `project_name` varchar(150) DEFAULT NULL,
   `is_active` tinyint(1) NOT NULL DEFAULT '1',
   `last_login_date` timestamp NULL DEFAULT NULL,
   `created_date` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,

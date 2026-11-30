@@ -109,20 +109,71 @@ class HostingerSshClient
         }
 
         try {
-            $target = sprintf('%s@%s:%s', $this->user, $this->host, $remotePath);
-            $cmd = [
-                $this->scpBinary(),
-                '-i', $this->identityFile,
-                '-P', (string) $this->port,
-                '-o', 'BatchMode=yes',
-                '-o', 'IdentitiesOnly=yes',
-                '-o', 'StrictHostKeyChecking=accept-new',
-                $tmp,
-                $target,
-            ];
-            $this->runProcess($cmd, 120, 'SCP');
+            $this->uploadFile($tmp, $remotePath, 120);
         } finally {
             @unlink($tmp);
+        }
+    }
+
+    /**
+     * Upload an existing local file to the remote host via SCP.
+     */
+    public function uploadFile(string $localPath, string $remotePath, int $timeoutSeconds = 600): void
+    {
+        if (!is_file($localPath)) {
+            throw new RuntimeException('Local upload file missing: ' . $localPath);
+        }
+
+        if ($this->localMode) {
+            $dir = dirname($remotePath);
+            if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+                throw new RuntimeException('Could not create directory for upload: ' . $dir);
+            }
+            if (!@copy($localPath, $remotePath)) {
+                throw new RuntimeException('Could not copy file to: ' . $remotePath);
+            }
+
+            return;
+        }
+
+        if (!$this->configured()) {
+            throw new RuntimeException('Hostinger SSH is not configured (host/user/identity file).');
+        }
+
+        $remoteDir = dirname($remotePath);
+        if ($remoteDir !== '' && $remoteDir !== '.' && $remoteDir !== '/') {
+            $this->run('mkdir -p ' . escapeshellarg($remoteDir), 60);
+        }
+
+        $target = sprintf('%s@%s:%s', $this->user, $this->host, $remotePath);
+        $cmd = [
+            $this->scpBinary(),
+            '-i', $this->identityFile,
+            '-P', (string) $this->port,
+            '-o', 'BatchMode=yes',
+            '-o', 'IdentitiesOnly=yes',
+            '-o', 'StrictHostKeyChecking=accept-new',
+            $localPath,
+            $target,
+        ];
+        $this->runProcess($cmd, $timeoutSeconds, 'SCP');
+    }
+
+    /**
+     * True when a remote (or local-mode) path exists as a directory.
+     */
+    public function directoryExists(string $path): bool
+    {
+        if ($this->localMode) {
+            return is_dir($path);
+        }
+
+        try {
+            $out = $this->run('test -d ' . escapeshellarg($path) . ' && echo READY', 30);
+
+            return str_contains($out, 'READY');
+        } catch (\Throwable $e) {
+            return false;
         }
     }
 

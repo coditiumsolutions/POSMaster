@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class UserRole extends Model
 {
+    protected $connection = 'system';
+
     protected $table = 'user_roles';
     protected $primaryKey = 'uid';
     public $timestamps = false;
