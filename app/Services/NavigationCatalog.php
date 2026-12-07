@@ -83,6 +83,16 @@ class NavigationCatalog
                 ],
             ],
             [
+                'key' => 'Billing',
+                'title' => 'Billing',
+                'links' => [
+                    self::link('Monthly Bills', 'Billing', 'monthlyBills', ['icon' => 'bi-receipt-cutoff', 'route' => 'billing.monthly-bills']),
+                    self::link('Collections', 'Billing', 'collections', ['icon' => 'bi-cash-coin', 'route' => 'billing.collections']),
+                    self::link('Invoices', 'Billing', 'invoices', ['icon' => 'bi-file-earmark-text', 'route' => 'billing.invoices']),
+                    self::link('Add Balance', 'Billing', 'addBalance', ['icon' => 'bi-wallet2', 'route' => 'billing.add-balance']),
+                ],
+            ],
+            [
                 'key' => 'AllModules',
                 'title' => 'All Modules',
                 'links' => [
@@ -331,6 +341,9 @@ class NavigationCatalog
         }
         if (str_starts_with($name, 'sales-returns.') || str_starts_with($name, 'wastage.') || str_starts_with($name, 'stock-adjustments.')) {
             return 'Adjustments';
+        }
+        if (str_starts_with($name, 'billing.')) {
+            return 'Billing';
         }
         if (str_starts_with($name, 'vendors.') || str_starts_with($name, 'vendor-payments.')) {
             return 'Vendors';

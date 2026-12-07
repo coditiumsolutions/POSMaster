@@ -1,0 +1,371 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Customer;
+use App\Models\CustomerPayment;
+use App\Models\SalesInvoice;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class BillingController extends Controller
+{
+    public function __construct()
+    {
+        $this->middleware('auth');
+    }
+
+    /** Monthly Bills grid: Billing Month / Year / Filter + row actions. */
+    public function monthlyBills(Request $request)
+    {
+        [$billingMonth, $billingYear, $from, $to] = $this->resolveBillingPeriod($request);
+        $filter = trim((string) $request->get('filter', ''));
+
+        $customersQuery = Customer::query()
+            ->where('is_active', true)
+            ->where('customer_type', 'monthly')
+            ->orderBy('customer_name');
+
+        if ($filter !== '') {
+            $customersQuery->where(function ($q) use ($filter) {
+                $q->where('customer_name', 'like', "%{$filter}%")
+                    ->orWhere('customer_code', 'like', "%{$filter}%")
+                    ->orWhere('mobile_no', 'like', "%{$filter}%");
+            });
+        }
+
+        $customers = $customersQuery->get();
+        $customerUids = $customers->pluck('uid');
+
+        $invoiceAgg = collect();
+        if ($customerUids->isNotEmpty()) {
+            $invoiceAgg = SalesInvoice::query()
+                ->selectRaw('customer_uid, COUNT(*) as invoice_count, COALESCE(SUM(net_amount),0) as total_amount, COALESCE(SUM(paid_amount),0) as total_paid, COALESCE(SUM(balance_amount),0) as total_balance')
+                ->whereIn('customer_uid', $customerUids)
+                ->whereDate('invoice_date', '>=', $from)
+                ->whereDate('invoice_date', '<=', $to)
+                ->where('invoice_status', '!=', 'Cancelled')
+                ->where(function ($q) {
+                    $q->where('pos_type', 'Monthly')
+                        ->orWhere('remarks', 'like', 'Monthly Supply%');
+                })
+                ->groupBy('customer_uid')
+                ->get()
+                ->keyBy('customer_uid');
+        }
+
+        $rows = $customers->map(function (Customer $customer) use ($invoiceAgg) {
+            $agg = $invoiceAgg->get($customer->uid);
+            $opening = (float) ($customer->opening_balance ?? 0);
+            $advance = (float) ($customer->advance_balance ?? 0);
+            $monthBalance = (float) ($agg->total_balance ?? 0);
+            $billTotal = max(0, $opening + $monthBalance - $advance);
+
+            return [
+                'customer' => $customer,
+                'invoice_count' => (int) ($agg->invoice_count ?? 0),
+                'total_amount' => (float) ($agg->total_amount ?? 0),
+                'total_paid' => (float) ($agg->total_paid ?? 0),
+                'total_balance' => $monthBalance,
+                'opening' => $opening,
+                'advance' => $advance,
+                'bill_total' => $billTotal,
+            ];
+        });
+
+        return view('billing.monthly-bills', [
+            'rows' => $rows,
+            'billingMonth' => $billingMonth,
+            'billingYear' => $billingYear,
+            'filter' => $filter,
+            'from' => $from,
+            'to' => $to,
+            'months' => $this->monthOptions(),
+            'years' => $this->yearOptions($billingYear),
+        ]);
+    }
+
+    /** Collections summary for Billing Month / Year. */
+    public function collections(Request $request)
+    {
+        [$billingMonth, $billingYear, $from, $to] = $this->resolveBillingPeriod($request);
+
+        $monthlyCustomerUids = Customer::query()
+            ->where('customer_type', 'monthly')
+            ->pluck('uid');
+
+        $paymentsQuery = CustomerPayment::with('customer')
+            ->whereIn('customer_uid', $monthlyCustomerUids)
+            ->whereDate('payment_date', '>=', $from)
+            ->whereDate('payment_date', '<=', $to)
+            ->orderByDesc('payment_date')
+            ->orderByDesc('uid');
+
+        $payments = (clone $paymentsQuery)->paginate(50)->withQueryString();
+
+        $summary = [
+            'payment_count' => (clone $paymentsQuery)->count(),
+            'total_collected' => (float) (clone $paymentsQuery)->sum('amount'),
+            'applied_to_invoices' => (float) (clone $paymentsQuery)->sum('applied_to_invoice_amount'),
+        ];
+        $summary['unapplied'] = max(0, $summary['total_collected'] - $summary['applied_to_invoices']);
+
+        $byMode = CustomerPayment::query()
+            ->selectRaw('payment_mode, COUNT(*) as cnt, COALESCE(SUM(amount),0) as total')
+            ->whereIn('customer_uid', $monthlyCustomerUids)
+            ->whereDate('payment_date', '>=', $from)
+            ->whereDate('payment_date', '<=', $to)
+            ->groupBy('payment_mode')
+            ->orderBy('payment_mode')
+            ->get();
+
+        $byDay = CustomerPayment::query()
+            ->selectRaw('DATE(payment_date) as pay_day, COUNT(*) as cnt, COALESCE(SUM(amount),0) as total')
+            ->whereIn('customer_uid', $monthlyCustomerUids)
+            ->whereDate('payment_date', '>=', $from)
+            ->whereDate('payment_date', '<=', $to)
+            ->groupBy(DB::raw('DATE(payment_date)'))
+            ->orderBy('pay_day')
+            ->get();
+
+        return view('billing.collections', [
+            'payments' => $payments,
+            'summary' => $summary,
+            'byMode' => $byMode,
+            'byDay' => $byDay,
+            'billingMonth' => $billingMonth,
+            'billingYear' => $billingYear,
+            'from' => $from,
+            'to' => $to,
+            'months' => $this->monthOptions(),
+            'years' => $this->yearOptions($billingYear),
+        ]);
+    }
+
+    /** All invoices (billing-focused list). */
+    public function invoices(Request $request)
+    {
+        [$billingMonth, $billingYear, $from, $to] = $this->resolveBillingPeriod($request);
+        $filter = trim((string) $request->get('filter', ''));
+        $customerUid = $request->get('customer_uid');
+        $scope = $request->get('scope', 'period'); // period | all
+
+        $query = SalesInvoice::with('customer')
+            ->where('invoice_status', '!=', 'Cancelled')
+            ->where('invoice_status', '!=', 'Return')
+            ->where('invoice_status', '!=', 'Wastage');
+
+        if ($scope !== 'all') {
+            $query->whereDate('invoice_date', '>=', $from)
+                ->whereDate('invoice_date', '<=', $to);
+        }
+
+        if ($customerUid) {
+            $query->where('customer_uid', $customerUid);
+        }
+
+        if ($filter !== '') {
+            $query->where(function ($q) use ($filter) {
+                $q->where('invoice_no', 'like', "%{$filter}%")
+                    ->orWhere('remarks', 'like', "%{$filter}%")
+                    ->orWhereHas('customer', function ($cq) use ($filter) {
+                        $cq->where('customer_name', 'like', "%{$filter}%")
+                            ->orWhere('customer_code', 'like', "%{$filter}%");
+                    });
+            });
+        }
+
+        $invoices = (clone $query)
+            ->orderByDesc('invoice_date')
+            ->orderByDesc('uid')
+            ->paginate(50)
+            ->withQueryString();
+
+        $totals = [
+            'net' => (float) (clone $query)->sum('net_amount'),
+            'paid' => (float) (clone $query)->sum('paid_amount'),
+            'balance' => (float) (clone $query)->sum('balance_amount'),
+        ];
+
+        $customers = Customer::query()
+            ->where('is_active', true)
+            ->orderBy('customer_name')
+            ->get(['uid', 'customer_name', 'customer_code']);
+
+        return view('billing.invoices', [
+            'invoices' => $invoices,
+            'totals' => $totals,
+            'billingMonth' => $billingMonth,
+            'billingYear' => $billingYear,
+            'filter' => $filter,
+            'customerUid' => $customerUid,
+            'scope' => $scope,
+            'customers' => $customers,
+            'months' => $this->monthOptions(),
+            'years' => $this->yearOptions($billingYear),
+        ]);
+    }
+
+    /** Add / edit Arrears and Advance for monthly customers. */
+    public function addBalance(Request $request)
+    {
+        $filter = trim((string) $request->get('filter', ''));
+
+        $customersQuery = Customer::query()
+            ->where('is_active', true)
+            ->where('customer_type', 'monthly')
+            ->orderBy('customer_name');
+
+        if ($filter !== '') {
+            $customersQuery->where(function ($q) use ($filter) {
+                $q->where('customer_name', 'like', "%{$filter}%")
+                    ->orWhere('customer_code', 'like', "%{$filter}%")
+                    ->orWhere('mobile_no', 'like', "%{$filter}%");
+            });
+        }
+
+        $customers = $customersQuery->paginate(40)->withQueryString();
+
+        return view('billing.add-balance', [
+            'customers' => $customers,
+            'filter' => $filter,
+        ]);
+    }
+
+    public function storeBalance(Request $request)
+    {
+        $validated = $request->validate([
+            'customer_uid' => 'required|integer|exists:customers,uid',
+            'opening_balance' => 'nullable|numeric|min:0',
+            'advance_balance' => 'nullable|numeric|min:0',
+        ], [], [
+            'opening_balance' => 'arrears amount',
+            'advance_balance' => 'advance amount',
+        ]);
+
+        $customer = Customer::findOrFail($validated['customer_uid']);
+        $customer->opening_balance = (float) ($validated['opening_balance'] ?? 0);
+        $customer->advance_balance = (float) ($validated['advance_balance'] ?? 0);
+        $customer->updated_date = now();
+        $customer->save();
+
+        return redirect()
+            ->route('billing.add-balance', array_filter([
+                'filter' => $request->get('filter'),
+            ]))
+            ->with('success', 'Arrears and Advance saved for ' . $customer->customer_name . '.');
+    }
+
+    /** Generate / open month bill for one customer (print view). */
+    public function generateBill(Request $request)
+    {
+        [$billingMonth, $billingYear, $from, $to] = $this->resolveBillingPeriod($request);
+
+        $validated = $request->validate([
+            'customer_uid' => 'required|integer|exists:customers,uid',
+        ]);
+
+        $customer = Customer::findOrFail($validated['customer_uid']);
+
+        $invoices = SalesInvoice::with(['details.product'])
+            ->where('customer_uid', $customer->uid)
+            ->whereDate('invoice_date', '>=', $from)
+            ->whereDate('invoice_date', '<=', $to)
+            ->where('invoice_status', '!=', 'Cancelled')
+            ->where(function ($q) {
+                $q->where('pos_type', 'Monthly')
+                    ->orWhere('remarks', 'like', 'Monthly Supply%');
+            })
+            ->orderBy('invoice_date')
+            ->orderBy('uid')
+            ->get();
+
+        $itemTotals = [];
+        foreach ($invoices as $inv) {
+            foreach ($inv->details as $d) {
+                $pid = $d->product_uid;
+                if (!isset($itemTotals[$pid])) {
+                    $itemTotals[$pid] = [
+                        'product_name' => optional($d->product)->product_name ?: ('#' . $pid),
+                        'quantity' => 0.0,
+                        'amount' => 0.0,
+                    ];
+                }
+                $itemTotals[$pid]['quantity'] += (float) $d->quantity;
+                $itemTotals[$pid]['amount'] += (float) $d->total_amount;
+            }
+        }
+
+        $opening = (float) ($customer->opening_balance ?? 0);
+        $advance = (float) ($customer->advance_balance ?? 0);
+        $totalAmount = (float) $invoices->sum('net_amount');
+        $totalPaid = (float) $invoices->sum('paid_amount');
+        $totalBalance = (float) $invoices->sum('balance_amount');
+        $billTotal = max(0, $opening + $totalBalance - $advance);
+
+        $print = $request->boolean('print');
+
+        return view($print ? 'billing.bill-print' : 'billing.bill', [
+            'customer' => $customer,
+            'invoices' => $invoices,
+            'items' => collect($itemTotals)->values(),
+            'billingMonth' => $billingMonth,
+            'billingYear' => $billingYear,
+            'from' => $from,
+            'to' => $to,
+            'opening' => $opening,
+            'advance' => $advance,
+            'totalAmount' => $totalAmount,
+            'totalPaid' => $totalPaid,
+            'totalBalance' => $totalBalance,
+            'billTotal' => $billTotal,
+            'months' => $this->monthOptions(),
+        ]);
+    }
+
+    private function resolveBillingPeriod(Request $request): array
+    {
+        $billingMonth = (int) $request->get('billing_month', (int) now()->format('n'));
+        $billingYear = (int) $request->get('billing_year', (int) now()->format('Y'));
+
+        if ($billingMonth < 1 || $billingMonth > 12) {
+            $billingMonth = (int) now()->format('n');
+        }
+        if ($billingYear < 2000 || $billingYear > 2100) {
+            $billingYear = (int) now()->format('Y');
+        }
+
+        $from = Carbon::create($billingYear, $billingMonth, 1)->startOfDay()->format('Y-m-d');
+        $to = Carbon::create($billingYear, $billingMonth, 1)->endOfMonth()->format('Y-m-d');
+
+        return [$billingMonth, $billingYear, $from, $to];
+    }
+
+    private function monthOptions(): array
+    {
+        return [
+            1 => 'January',
+            2 => 'February',
+            3 => 'March',
+            4 => 'April',
+            5 => 'May',
+            6 => 'June',
+            7 => 'July',
+            8 => 'August',
+            9 => 'September',
+            10 => 'October',
+            11 => 'November',
+            12 => 'December',
+        ];
+    }
+
+    private function yearOptions(int $current): array
+    {
+        $years = [];
+        for ($y = $current + 1; $y >= $current - 10; $y--) {
+            $years[] = $y;
+        }
+        return $years;
+    }
+}

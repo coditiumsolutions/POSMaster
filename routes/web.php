@@ -24,6 +24,7 @@ use App\Http\Controllers\ExpenseCategoriesController;
 use App\Http\Controllers\WarehousesController;
 use App\Http\Controllers\EmployeesController;
 use App\Http\Controllers\MonthlySupplyController;
+use App\Http\Controllers\BillingController;
 use App\Http\Controllers\YogurtProductionController;
 use App\Http\Controllers\ConfigurationsController;
 use App\Http\Controllers\AuditLogsController;
@@ -168,6 +169,17 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/employees/payment', [EmployeesController::class, 'storePayment'])->name('employees.store-payment');
     Route::delete('/employees/{uid}/payments/{paymentUid}', [EmployeesController::class, 'destroyPayment'])->name('employees.destroy-payment');
     
+    // Billing (monthly bills, collections, invoices, arrears/advance)
+    Route::prefix('billing')->name('billing.')->group(function () {
+        Route::get('/', [BillingController::class, 'monthlyBills'])->name('index');
+        Route::get('/monthly-bills', [BillingController::class, 'monthlyBills'])->name('monthly-bills');
+        Route::get('/collections', [BillingController::class, 'collections'])->name('collections');
+        Route::get('/invoices', [BillingController::class, 'invoices'])->name('invoices');
+        Route::get('/add-balance', [BillingController::class, 'addBalance'])->name('add-balance');
+        Route::post('/add-balance', [BillingController::class, 'storeBalance'])->name('store-balance');
+        Route::get('/generate-bill', [BillingController::class, 'generateBill'])->name('generate-bill');
+    });
+
     // Monthly Supply (daily board + assignments + month bills)
     Route::prefix('monthly-supply')->name('monthly-supply.')->group(function () {
         Route::get('/', [MonthlySupplyController::class, 'index'])->name('index');

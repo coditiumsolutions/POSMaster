@@ -64,24 +64,27 @@
 
         .brand-pane {
             position: relative;
-            padding: 2.25rem clamp(1.5rem, 3vw, 3.5rem);
+            min-height: 100vh;
+            padding: clamp(2.75rem, 6vh, 4.5rem) clamp(1.75rem, 4vw, 4rem);
             color: #fff;
             background:
-                radial-gradient(circle at 12% 18%, rgba(212, 160, 23, 0.18), transparent 34%),
-                radial-gradient(circle at 88% 12%, rgba(29, 78, 216, 0.35), transparent 32%),
-                linear-gradient(160deg, var(--navy-deep) 0%, var(--navy) 48%, #12325a 100%);
+                radial-gradient(ellipse at 18% 12%, rgba(212, 160, 23, 0.18), transparent 40%),
+                radial-gradient(ellipse at 88% 78%, rgba(29, 78, 216, 0.2), transparent 46%),
+                linear-gradient(165deg, var(--navy-deep) 0%, var(--navy) 52%, #12325a 100%);
             overflow: hidden;
             display: flex;
             flex-direction: column;
+            align-items: center;
+            text-align: center;
         }
 
         .brand-pane::before {
             content: "";
             position: absolute;
-            inset: auto -10% -18% 35%;
-            height: 55%;
+            inset: 0;
             background:
-                radial-gradient(circle at center, rgba(255, 255, 255, 0.08) 0%, transparent 68%);
+                linear-gradient(180deg, rgba(255, 255, 255, 0.035) 0%, transparent 38%),
+                radial-gradient(circle at 50% 100%, rgba(255, 255, 255, 0.05) 0%, transparent 52%);
             pointer-events: none;
         }
 
@@ -90,143 +93,199 @@
             z-index: 1;
         }
 
-        .brand-top {
+        .brand-hero {
+            width: 100%;
+            max-width: 34rem;
+            flex: 1;
             display: flex;
+            flex-direction: column;
             align-items: center;
-            gap: 0.75rem;
-            margin-bottom: 2rem;
         }
 
-        .brand-mark {
-            width: 2.6rem;
-            height: 2.6rem;
-            border-radius: 0.75rem;
-            display: grid;
-            place-items: center;
-            background: var(--gold);
-            color: var(--navy-deep);
-            font-size: 1.25rem;
-            box-shadow: 0 8px 20px rgba(212, 160, 23, 0.35);
-        }
-
-        .brand-name {
-            font-family: var(--font-display);
-            font-weight: 700;
-            font-size: 1.2rem;
-            letter-spacing: 0.01em;
-        }
-
-        .brand-kicker {
-            display: inline-flex;
+        .brand-mark-block {
+            display: flex;
+            flex-direction: column;
             align-items: center;
-            gap: 0.4rem;
-            margin-bottom: 1rem;
-            padding: 0.35rem 0.75rem;
-            border-radius: 999px;
-            background: rgba(255, 255, 255, 0.08);
-            border: 1px solid rgba(255, 255, 255, 0.14);
-            color: #dbeafe;
-            font-size: 0.8rem;
-            font-weight: 600;
+            margin-top: clamp(0.5rem, 4vh, 2.5rem);
         }
 
-        .brand-kicker i { color: var(--gold); }
-
-        .brand-pane h1 {
+        .brand-pos {
+            margin: 0;
             font-family: var(--font-display);
             font-weight: 800;
-            font-size: clamp(1.35rem, 2.15vw, 2.05rem);
-            line-height: 1.2;
-            margin: 0 0 1.5rem;
-            white-space: nowrap;
+            font-size: clamp(4.5rem, 10vw, 7.25rem);
+            line-height: 0.92;
+            letter-spacing: -0.04em;
+            background: linear-gradient(
+                125deg,
+                #fff8e1 0%,
+                #f0c14b 28%,
+                #d4a017 52%,
+                #f6d56a 74%,
+                #fff6d6 100%
+            );
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            -webkit-text-fill-color: transparent;
+            filter: drop-shadow(0 10px 28px rgba(212, 160, 23, 0.22));
         }
 
-        .section-label {
-            margin: 0 0 0.75rem;
+        .brand-coditium {
+            margin: 0.85rem 0 0;
             font-family: var(--font-display);
-            font-size: 0.78rem;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-            color: var(--gold);
-        }
-
-        .biz-grid {
-            display: grid;
-            grid-template-columns: repeat(5, minmax(0, 1fr));
-            gap: 0.65rem;
-            margin-bottom: 1.75rem;
-        }
-
-        .biz-card {
-            background: rgba(255, 255, 255, 0.06);
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            border-radius: 0.9rem;
-            padding: 0.85rem 0.7rem;
-            text-align: center;
-            transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
-        }
-
-        .biz-card:hover {
-            background: rgba(255, 255, 255, 0.1);
-            border-color: rgba(212, 160, 23, 0.4);
-            transform: translateY(-2px);
-        }
-
-        .biz-card i {
-            display: block;
-            font-size: 1.25rem;
-            color: var(--gold);
-            margin-bottom: 0.45rem;
-        }
-
-        .biz-card span {
-            display: block;
-            font-size: 0.78rem;
             font-weight: 600;
-            line-height: 1.3;
+            font-size: clamp(0.95rem, 1.45vw, 1.15rem);
+            letter-spacing: 0.08em;
+            color: rgba(248, 250, 252, 0.88);
+        }
+
+        .brand-contact {
+            margin: 0.65rem 0 0;
+            font-family: var(--font-body);
+            font-weight: 500;
+            font-size: clamp(1.05rem, 1.55vw, 1.2rem);
+            line-height: 1.45;
+            letter-spacing: 0.01em;
+            color: rgba(226, 232, 240, 0.82);
+        }
+
+        .brand-contact a {
+            color: #f0c14b;
+            text-decoration: none;
+            font-weight: 600;
+        }
+
+        .brand-contact a:hover {
+            text-decoration: underline;
+        }
+
+        .brand-message {
+            margin-top: 1rem;
+            margin-bottom: 0;
+            padding-top: 0.35rem;
+            padding-bottom: 0.35rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            max-width: 30rem;
+        }
+
+        .brand-divider {
+            width: 3.25rem;
+            height: 2px;
+            margin: 0 0 0.85rem;
+            border: 0;
+            border-radius: 999px;
+            background: linear-gradient(90deg, transparent, rgba(212, 160, 23, 0.9), transparent);
+        }
+
+        .brand-headline {
+            margin: 0 0 0.95rem;
+            font-family: var(--font-display);
+            font-weight: 700;
+            font-size: clamp(1.15rem, 1.8vw, 1.35rem);
+            line-height: 1.25;
             color: #f8fafc;
+            letter-spacing: -0.015em;
         }
 
-        .biz-note {
-            margin: -0.85rem 0 1.5rem;
-            color: rgba(226, 232, 240, 0.72);
-            font-size: 0.86rem;
-            line-height: 1.5;
+        .brand-details {
+            width: 100%;
+            max-width: 36rem;
+            margin-top: 0.65rem;
+            padding-top: 0;
         }
 
-        .feature-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 0.55rem 0.85rem;
-            margin-top: auto;
-            padding-top: 0.25rem;
-        }
-
-        .feature-item {
+        .brand-details-toggle {
+            width: 100%;
             display: flex;
             align-items: center;
-            gap: 0.55rem;
-            padding: 0.55rem 0.7rem;
-            border-radius: 0.75rem;
-            background: rgba(255, 255, 255, 0.05);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            font-size: 0.88rem;
+            justify-content: space-between;
+            gap: 0.75rem;
+            border: 1px solid rgba(148, 163, 184, 0.28);
+            border-radius: 0.85rem;
+            background: rgba(255, 255, 255, 0.06);
+            color: #f8fafc;
+            padding: 0.75rem 0.95rem;
+            font-family: var(--font-display);
             font-weight: 600;
-            color: #f1f5f9;
+            font-size: 0.82rem;
+            cursor: pointer;
+            transition: background 0.15s ease, border-color 0.15s ease;
         }
 
-        .feature-item i {
-            width: 1.55rem;
-            height: 1.55rem;
-            border-radius: 0.45rem;
-            display: grid;
-            place-items: center;
-            background: rgba(29, 78, 216, 0.35);
-            color: #93c5fd;
-            font-size: 0.85rem;
-            flex-shrink: 0;
+        .brand-details-toggle:hover {
+            background: rgba(255, 255, 255, 0.1);
+            border-color: rgba(212, 160, 23, 0.45);
         }
+
+        .brand-details-toggle i {
+            color: #f0c14b;
+            font-size: 1.05rem;
+            transition: transform 0.2s ease;
+        }
+
+        .brand-details.is-open .brand-details-toggle i {
+            transform: rotate(180deg);
+        }
+
+        .brand-details-panel {
+            display: none;
+            margin-top: 0.75rem;
+            padding: 1rem 1.05rem;
+            border-radius: 0.85rem;
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            background: rgba(7, 21, 40, 0.35);
+            text-align: left;
+        }
+
+        .brand-details.is-open .brand-details-panel {
+            display: block;
+        }
+
+        .pos-features-title {
+            margin: 0 0 0.75rem;
+            font-family: var(--font-display);
+            font-weight: 700;
+            font-size: 1rem;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: #f0c14b;
+            text-align: left;
+        }
+
+        .pos-features-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.55rem 1.25rem;
+            margin: 0;
+            padding: 0;
+            list-style: none;
+            text-align: left;
+        }
+
+        .pos-features-grid li {
+            position: relative;
+            padding-left: 0.95rem;
+            font-size: 0.9rem;
+            line-height: 1.45;
+            color: rgba(226, 232, 240, 0.9);
+            font-weight: 500;
+            text-align: left;
+        }
+
+        .pos-features-grid li::before {
+            content: "";
+            position: absolute;
+            left: 0;
+            top: 0.55em;
+            width: 0.35rem;
+            height: 0.35rem;
+            border-radius: 999px;
+            background: #f0c14b;
+        }
+
 
         .auth-pane {
             display: flex;
@@ -452,29 +511,36 @@
             transform: translateY(-2px) scale(1.04);
         }
 
-        @media (max-width: 1199.98px) {
-            .biz-grid {
-                grid-template-columns: repeat(3, minmax(0, 1fr));
-            }
-
-            .biz-grid .biz-card:nth-child(4),
-            .biz-grid .biz-card:nth-child(5) {
-                grid-column: span 1;
-            }
-        }
-
         @media (max-width: 991.98px) {
             .login-shell {
                 grid-template-columns: 1fr;
             }
 
             .brand-pane {
-                padding-bottom: 1.75rem;
+                min-height: auto;
+                padding: 2.75rem 1.5rem 2.25rem;
             }
 
-            .brand-pane h1 {
-                white-space: normal;
-                font-size: clamp(1.45rem, 5vw, 1.9rem);
+            .brand-hero {
+                flex: none;
+            }
+
+            .brand-mark-block {
+                margin-top: 0;
+            }
+
+            .brand-pos {
+                font-size: clamp(3.75rem, 16vw, 5.25rem);
+            }
+
+            .brand-message {
+                margin: 0.75rem 0 0;
+                padding-top: 0.25rem;
+                padding-bottom: 0;
+            }
+
+            .brand-details {
+                margin-top: 0.55rem;
             }
 
             .auth-pane {
@@ -485,23 +551,11 @@
             .login-panel {
                 margin-top: 0;
             }
-
-            .feature-grid {
-                grid-template-columns: 1fr 1fr;
-            }
         }
 
         @media (max-width: 575.98px) {
-            .biz-grid {
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-            }
-
-            .biz-grid .biz-card:last-child {
-                grid-column: 1 / -1;
-            }
-
-            .feature-grid {
-                grid-template-columns: 1fr;
+            .brand-pane {
+                padding: 2.25rem 1.25rem 1.85rem;
             }
 
             .login-card {
@@ -517,54 +571,51 @@
 <body>
     @php
         $whatsappDemoUrl = 'https://wa.me/923335191392?text=Hi%2C%20I%20would%20like%20a%20demo%20of%20Coditium%20POS';
-        $businessTypes = [
-            ['icon' => 'bi-shop', 'label' => 'Utility Store', 'hint' => 'Daily sales, billing, stock, and customer accounts.'],
-            ['icon' => 'bi-basket2', 'label' => 'Grocery Store', 'hint' => 'Products, barcode scanning, purchases, and inventory.'],
-            ['icon' => 'bi-cup-straw', 'label' => 'Dairy Products', 'hint' => 'Milk, dairy products, sales, and stock management.'],
-            ['icon' => 'bi-egg-fried', 'label' => 'Poultry Farm', 'hint' => 'Poultry products, sales, inventory, and payments.'],
-            ['icon' => 'bi-capsule', 'label' => 'Medical Store', 'hint' => 'Medicine inventory, barcode billing, and stock control.'],
-        ];
-        $features = [
-            ['icon' => 'bi-calendar2-check', 'label' => 'POS Monthly Billing'],
-            ['icon' => 'bi-journal-text', 'label' => 'POS Credit Sales'],
-            ['icon' => 'bi-cash-coin', 'label' => 'POS Cash Sales'],
-            ['icon' => 'bi-upc-scan', 'label' => 'Barcode-Based Billing'],
-            ['icon' => 'bi-people', 'label' => 'Customer Management'],
-            ['icon' => 'bi-credit-card', 'label' => 'Payment Management'],
-            ['icon' => 'bi-box-seam', 'label' => 'Inventory Management'],
-            ['icon' => 'bi-wallet2', 'label' => 'Expense Management'],
-            ['icon' => 'bi-person-badge', 'label' => 'Salary Management'],
-            ['icon' => 'bi-graph-up-arrow', 'label' => 'Sales & Business Reports'],
-        ];
     @endphp
 
     <div class="login-shell">
         <section class="brand-pane" aria-label="Coditium POS introduction">
-            <div class="brand-top">
-                <span class="brand-mark" aria-hidden="true"><i class="bi bi-cart4"></i></span>
-                <span class="brand-name">Coditium POS</span>
-            </div>
+            <div class="brand-hero">
+                <div class="brand-mark-block">
+                    <p class="brand-pos" aria-label="POS">POS</p>
+                    <p class="brand-coditium">By Coditium Solutions</p>
+                    <p class="brand-contact">
+                        Contact At:
+                        <a href="tel:+923335191392">+92 333-5191392</a>
+                    </p>
+                </div>
 
-            <h1>Run Entire Store from One Simple POS</h1>
+                <div class="brand-message">
+                    <hr class="brand-divider" aria-hidden="true">
+                    <h1 class="brand-headline">A Complete POS Solution</h1>
+                </div>
 
-            <p class="section-label">Built for these businesses</p>
-            <div class="biz-grid" aria-label="Supported business types">
-                @foreach($businessTypes as $business)
-                    <article class="biz-card" title="{{ $business['hint'] }}">
-                        <i class="bi {{ $business['icon'] }}" aria-hidden="true"></i>
-                        <span>{{ $business['label'] }}</span>
-                    </article>
-                @endforeach
-            </div>
-
-            <p class="section-label">Key capabilities</p>
-            <div class="feature-grid" aria-label="POS features">
-                @foreach($features as $feature)
-                    <div class="feature-item">
-                        <i class="bi {{ $feature['icon'] }}" aria-hidden="true"></i>
-                        <span>{{ $feature['label'] }}</span>
+                <div class="brand-details" id="brandDetails">
+                    <button
+                        type="button"
+                        class="brand-details-toggle"
+                        id="brandDetailsToggle"
+                        aria-expanded="false"
+                        aria-controls="brandDetailsPanel">
+                        <span>About this POS</span>
+                        <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                    </button>
+                    <div class="brand-details-panel" id="brandDetailsPanel" hidden>
+                        <h2 class="pos-features-title">POS Features</h2>
+                        <ul class="pos-features-grid">
+                            <li>Monthly Billing</li>
+                            <li>Credit Sales</li>
+                            <li>Cash Sales</li>
+                            <li>Barcode</li>
+                            <li>Customer Management</li>
+                            <li>Payment Management</li>
+                            <li>Inventory Management</li>
+                            <li>Expense Management</li>
+                            <li>Salary Management</li>
+                            <li>Sales &amp; Business Reports</li>
+                        </ul>
                     </div>
-                @endforeach
+                </div>
             </div>
         </section>
 
@@ -575,7 +626,6 @@
                         <i class="bi bi-cart4"></i>
                     </div>
                     <div class="login-card-header">
-                        <h2>Welcome Back</h2>
                         <p class="subtitle">Sign in to manage your business.</p>
                     </div>
 
@@ -659,13 +709,28 @@
             var btn = document.getElementById('togglePassword');
             var input = document.getElementById('password');
             var icon = document.getElementById('togglePasswordIcon');
-            if (!btn || !input || !icon) return;
+            if (btn && input && icon) {
+                btn.addEventListener('click', function () {
+                    var showing = input.type === 'text';
+                    input.type = showing ? 'password' : 'text';
+                    icon.className = showing ? 'bi bi-eye' : 'bi bi-eye-slash';
+                    btn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+                });
+            }
 
-            btn.addEventListener('click', function () {
-                var showing = input.type === 'text';
-                input.type = showing ? 'password' : 'text';
-                icon.className = showing ? 'bi bi-eye' : 'bi bi-eye-slash';
-                btn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+            var details = document.getElementById('brandDetails');
+            var toggle = document.getElementById('brandDetailsToggle');
+            var panel = document.getElementById('brandDetailsPanel');
+            if (!details || !toggle || !panel) return;
+
+            toggle.addEventListener('click', function () {
+                var open = details.classList.toggle('is-open');
+                toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+                if (open) {
+                    panel.removeAttribute('hidden');
+                } else {
+                    panel.setAttribute('hidden', '');
+                }
             });
         })();
     </script>
