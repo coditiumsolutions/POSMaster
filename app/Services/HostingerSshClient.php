@@ -178,6 +178,24 @@ class HostingerSshClient
     }
 
     /**
+     * True when a remote (or local-mode) path exists as a regular file.
+     */
+    public function fileExists(string $path): bool
+    {
+        if ($this->localMode) {
+            return is_file($path);
+        }
+
+        try {
+            $out = $this->run('test -f ' . escapeshellarg($path) . ' && echo READY', 30);
+
+            return str_contains($out, 'READY');
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
      * Recursively delete a path (files/dirs). Used to clear public_html before git deploy.
      */
     public function deletePath(string $path): void

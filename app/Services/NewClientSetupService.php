@@ -167,6 +167,216 @@ class NewClientSetupService
     }
 
     /**
+     * Hostinger POS child sites that can receive a code/design refresh from this master.
+     * Reserved / master subdomains are excluded. Incomplete empty shells are skipped.
+     *
+     * @return list<array{subdomain:string,domain:string,url:string}>
+     */
+    public function listRefreshableProjects(): array
+    {
+        if ($this->provider() !== 'hostinger' || !config('new_setup.enabled') || !$this->isConfigured()) {
+            return [];
+        }
+
+        try {
+            $api = $this->hostingerApi();
+            $ssh = $this->hostingerSsh();
+            $cfg = (array) config('new_setup.hostinger', []);
+            $username = (string) ($cfg['username'] ?? '');
+            $baseDomain = strtolower((string) config('new_setup.base_domain', 'coditium.com'));
+            $reserved = array_map('strtolower', (array) config('new_setup.reserved_subdomains', []));
+            $suffix = '.' . $baseDomain;
+
+            if ($username === '') {
+                return [];
+            }
+
+            $res = $api->listWebsites();
+            $items = $res['data'] ?? $res;
+            if (!is_array($items)) {
+                return [];
+            }
+
+            $candidates = [];
+            foreach ($items as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $domain = strtolower(trim((string) ($row['domain'] ?? '')));
+                if ($domain === '' || !str_ends_with($domain, $suffix)) {
+                    continue;
+                }
+                $subdomain = substr($domain, 0, -strlen($suffix));
+                if ($subdomain === '' || str_contains($subdomain, '.') || in_array($subdomain, $reserved, true)) {
+                    continue;
+                }
+
+                $candidates[] = [
+                    'subdomain' => $subdomain,
+                    'domain' => $domain,
+                    'url' => 'https://' . $domain,
+                    'root' => '/home/' . $username . '/domains/' . $domain,
+                ];
+            }
+
+            $completeRoots = [];
+            if ($ssh->isLocalMode()) {
+                foreach ($candidates as $candidate) {
+                    if ($this->isCompleteHostingerPosSite($candidate['root'], $ssh)) {
+                        $completeRoots[$candidate['root']] = true;
+                    }
+                }
+            } elseif ($candidates !== []) {
+                // One SSH round-trip instead of two checks per site.
+                $lines = [];
+                foreach ($candidates as $candidate) {
+                    $root = $candidate['root'];
+                    $lines[] = 'if [ -f ' . escapeshellarg($root . '/artisan')
+                        . ' ] && [ -f ' . escapeshellarg($root . '/.env')
+                        . ' ]; then echo ' . escapeshellarg($root) . '; fi';
+                }
+                try {
+                    $outCheck = $ssh->run(implode('; ', $lines), 120);
+                    foreach (preg_split('/\R/', $outCheck) ?: [] as $line) {
+                        $line = trim($line);
+                        if ($line !== '') {
+                            $completeRoots[$line] = true;
+                        }
+                    }
+                } catch (Throwable $e) {
+                    report($e);
+                }
+            }
+
+            $out = [];
+            foreach ($candidates as $candidate) {
+                if (!isset($completeRoots[$candidate['root']])) {
+                    continue;
+                }
+                $out[] = [
+                    'subdomain' => $candidate['subdomain'],
+                    'domain' => $candidate['domain'],
+                    'url' => $candidate['url'],
+                ];
+            }
+
+            usort($out, static fn (array $a, array $b): int => strcmp($a['subdomain'], $b['subdomain']));
+
+            return $out;
+        } catch (Throwable $e) {
+            report($e);
+
+            return [];
+        }
+    }
+
+    /**
+     * Push current master design/code onto an existing child Hostinger POS site.
+     * Preserves the child's .env, database, and storage/app uploads. Does not migrate or re-seed.
+     *
+     * @return array{domain:string,url:string,folder:string,provider:string,steps:list<string>,notes:list<string>}
+     */
+    public function refreshFromMaster(string $subdomain): array
+    {
+        if (!config('new_setup.enabled')) {
+            throw new RuntimeException('Refresh from Master is only available on the master POSMaster site.');
+        }
+        if ($this->provider() !== 'hostinger') {
+            throw new RuntimeException('Refresh from Master currently supports Hostinger projects only.');
+        }
+
+        $subdomain = strtolower(trim($subdomain));
+        if (!preg_match('/^[a-z0-9]+(-[a-z0-9]+)*$/', $subdomain) || strlen($subdomain) > 40) {
+            throw new RuntimeException('Subdomain must be lowercase letters, numbers, and hyphens only.');
+        }
+
+        $reserved = array_map('strtolower', (array) config('new_setup.reserved_subdomains', []));
+        if (in_array($subdomain, $reserved, true)) {
+            throw new RuntimeException('That subdomain is reserved and cannot be refreshed from master.');
+        }
+
+        $api = $this->hostingerApi();
+        $ssh = $this->hostingerSsh();
+        if (!$api->configured() || !$ssh->configured()) {
+            throw new RuntimeException('Hostinger New Setup is not fully configured for refresh.');
+        }
+
+        $cfg = (array) config('new_setup.hostinger', []);
+        $username = (string) ($cfg['username'] ?? '');
+        $baseDomain = (string) config('new_setup.base_domain', 'coditium.com');
+        $fullDomain = $subdomain . '.' . $baseDomain;
+        $domainRoot = '/home/' . $username . '/domains/' . $fullDomain;
+        $gitRepo = (string) ($cfg['git_repo'] ?? 'git@github.com:coditiumsolutions/POSMaster.git');
+        $gitBranch = (string) ($cfg['git_branch'] ?? 'main');
+
+        if ($username === '') {
+            throw new RuntimeException('Hostinger username missing in config.');
+        }
+        if (!$api->websiteExists($fullDomain)) {
+            throw new RuntimeException("Hostinger website not found: {$fullDomain}. Create it with New Setup first.");
+        }
+        if (!$this->isCompleteHostingerPosSite($domainRoot, $ssh)) {
+            throw new RuntimeException(
+                "{$fullDomain} is not a complete POS copy yet. Finish Create New Project (or resume an incomplete shell) before refreshing."
+            );
+        }
+
+        $steps = [];
+        $steps[] = "Refreshing code/design on {$fullDomain} from master…";
+        $steps[] = 'Preserving child .env, database, and storage/app uploads.';
+
+        @ignore_user_abort(true);
+        @ini_set('max_execution_time', '0');
+        @set_time_limit(0);
+
+        $this->hostingerDeployCode(
+            $api,
+            $ssh,
+            $username,
+            $fullDomain,
+            $domainRoot,
+            $gitRepo,
+            $gitBranch,
+            true
+        );
+        $steps[] = 'Application files updated from master.';
+
+        $ssh->ensureDirs([
+            $domainRoot . '/storage/framework/cache',
+            $domainRoot . '/storage/framework/sessions',
+            $domainRoot . '/storage/framework/views',
+            $domainRoot . '/storage/logs',
+            $domainRoot . '/bootstrap/cache',
+            $domainRoot . '/storage/app/public',
+        ]);
+
+        if (!$ssh->isLocalMode()) {
+            $post = 'cd ' . $this->bashQuote($domainRoot)
+                . ' && php artisan config:clear >/dev/null 2>&1 || true'
+                . ' && php artisan route:clear >/dev/null 2>&1 || true'
+                . ' && php artisan view:clear >/dev/null 2>&1 || true'
+                . ' && php artisan cache:clear >/dev/null 2>&1 || true';
+            $ssh->run('bash -lc ' . $this->bashQuote($post), 180);
+            $steps[] = 'Laravel caches cleared on child site.';
+        } else {
+            $steps[] = 'Storage directories verified (cache clear skipped in local Hostinger mode).';
+        }
+
+        return [
+            'domain' => $fullDomain,
+            'url' => 'https://' . $fullDomain,
+            'folder' => $domainRoot,
+            'provider' => 'hostinger',
+            'steps' => $steps,
+            'notes' => [
+                'Child .env and MySQL database were not modified.',
+                'Uploaded files under storage/app were preserved.',
+                'No schema migrate or data re-seed was run.',
+            ],
+        ];
+    }
+
+    /**
      * Create a separate POS copy + blank database.
      * Never writes to the current (source) database.
      *
@@ -644,17 +854,24 @@ class NewClientSetupService
     /**
      * True when POS files are present (not just Hostinger's default Coming Soon page).
      */
-    protected function isCompleteHostingerPosSite(string $domainRoot): bool
+    protected function isCompleteHostingerPosSite(string $domainRoot, ?HostingerSshClient $ssh = null): bool
     {
-        if (is_file($domainRoot . '/artisan') && is_file($domainRoot . '/.env')) {
-            return true;
-        }
-        // Symlinked layout
-        if (is_file($domainRoot . '/public/index.php') && is_file($domainRoot . '/artisan')) {
-            return true;
+        $ssh = $ssh ?: $this->hostingerSsh();
+
+        if ($ssh->isLocalMode()) {
+            if (is_file($domainRoot . '/artisan') && is_file($domainRoot . '/.env')) {
+                return true;
+            }
+            // Symlinked layout
+            if (is_file($domainRoot . '/public/index.php') && is_file($domainRoot . '/artisan')) {
+                return true;
+            }
+
+            return false;
         }
 
-        return false;
+        return $ssh->fileExists($domainRoot . '/artisan')
+            && $ssh->fileExists($domainRoot . '/.env');
     }
 
     protected function hostingerDeployCode(
@@ -664,7 +881,8 @@ class NewClientSetupService
         string $fullDomain,
         string $domainRoot,
         string $gitRepo,
-        string $gitBranch
+        string $gitBranch,
+        bool $preserveClientData = false
     ): void {
         if ($ssh->isLocalMode()) {
             // Hostinger Git deploy API often returns 500 on this account; copy from the master
@@ -680,7 +898,7 @@ class NewClientSetupService
                 $ssh->deletePath($publicHtml);
             }
 
-            $this->copyMasterApplicationTree($sourceRoot, $domainRoot);
+            $this->copyMasterApplicationTree($sourceRoot, $domainRoot, $preserveClientData);
             $this->publishPublicToPublicHtml($domainRoot);
 
             return;
@@ -688,15 +906,19 @@ class NewClientSetupService
 
         // From a local PC: ship a tarball (includes vendor) instead of slow git clone + composer.
         @set_time_limit(0);
-        $this->hostingerDeployCodeViaArchive($ssh, $domainRoot);
+        $this->hostingerDeployCodeViaArchive($ssh, $domainRoot, $preserveClientData);
     }
 
     /**
      * Package the local master tree and extract it on Hostinger over SCP/SSH.
      * Avoids remote git clone and composer install (the usual New Setup bottleneck).
+     * When $preserveClientData is true, restore the child's .env and storage/app after extract.
      */
-    protected function hostingerDeployCodeViaArchive(HostingerSshClient $ssh, string $domainRoot): void
-    {
+    protected function hostingerDeployCodeViaArchive(
+        HostingerSshClient $ssh,
+        string $domainRoot,
+        bool $preserveClientData = false
+    ): void {
         $sourceRoot = base_path();
         if (!is_file($sourceRoot . DIRECTORY_SEPARATOR . 'artisan')) {
             throw new RuntimeException('Master POSMaster files not found for archive deploy.');
@@ -725,6 +947,9 @@ class NewClientSetupService
             'storage/framework/views',
             'bootstrap/cache/*.php',
         ];
+        if ($preserveClientData) {
+            $excludes[] = 'storage/app';
+        }
 
         $cmd = ['tar', '-czf', $localTar, '-C', $sourceRoot];
         foreach ($excludes as $exclude) {
@@ -737,7 +962,63 @@ class NewClientSetupService
         try {
             $ssh->uploadFile($localTar, $remoteTar, 600);
 
-            $script = <<<'BASH'
+            if ($preserveClientData) {
+                $script = <<<'BASH'
+set -euo pipefail
+DOMAIN_ROOT=__DOMAIN_ROOT__
+REMOTE_TAR=__REMOTE_TAR__
+STAMP=__STAMP__
+ENV_BAK="/tmp/posmaster_refresh_env_${STAMP}"
+APP_BAK="/tmp/posmaster_refresh_app_${STAMP}"
+
+mkdir -p "$DOMAIN_ROOT"
+cd "$DOMAIN_ROOT"
+
+if [ -f .env ]; then
+  cp -a .env "$ENV_BAK"
+fi
+if [ -d storage/app ]; then
+  rm -rf "$APP_BAK"
+  cp -a storage/app "$APP_BAK"
+fi
+
+if [ -d public_html ] && [ ! -L public_html ]; then
+  rm -rf _panel_public_html_bak
+  mv public_html _panel_public_html_bak || true
+fi
+
+# Clear previous app files but keep panel backups
+find . -mindepth 1 -maxdepth 1 ! -name '_panel_public_html_bak' -exec rm -rf {} +
+
+tar -xzf "$REMOTE_TAR" -C "$DOMAIN_ROOT"
+rm -f "$REMOTE_TAR"
+
+if [ -f "$ENV_BAK" ]; then
+  cp -a "$ENV_BAK" .env
+  rm -f "$ENV_BAK"
+fi
+if [ -d "$APP_BAK" ]; then
+  rm -rf storage/app
+  mkdir -p storage
+  mv "$APP_BAK" storage/app
+fi
+
+mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs storage/app/public bootstrap/cache
+chmod -R ug+rwx storage bootstrap/cache || true
+
+# Hostinger cannot symlink; publish a real public_html from public/
+rm -rf public_html
+mkdir -p public_html
+if command -v rsync >/dev/null 2>&1; then
+  rsync -a public/ public_html/
+else
+  cp -a public/. public_html/
+fi
+
+echo DEPLOY_OK
+BASH;
+            } else {
+                $script = <<<'BASH'
 set -euo pipefail
 DOMAIN_ROOT=__DOMAIN_ROOT__
 REMOTE_TAR=__REMOTE_TAR__
@@ -770,9 +1051,11 @@ fi
 
 echo DEPLOY_OK
 BASH;
+            }
+
             $script = str_replace(
-                ['__DOMAIN_ROOT__', '__REMOTE_TAR__'],
-                [$domainRoot, $remoteTar],
+                ['__DOMAIN_ROOT__', '__REMOTE_TAR__', '__STAMP__'],
+                [$domainRoot, $remoteTar, $stamp],
                 $script
             );
             $remoteScript = '/tmp/posmaster_extract_' . $stamp . '.sh';
@@ -922,9 +1205,13 @@ BASH;
     /**
      * Copy the running master POSMaster tree onto a new Hostinger domain root.
      * Skips secrets, VCS, and volatile cache/log files. Vendor is copied so composer is not required.
+     * When $preserveClientData is true, keep the child's storage/app uploads (and never touch .env).
      */
-    protected function copyMasterApplicationTree(string $sourceRoot, string $domainRoot): void
-    {
+    protected function copyMasterApplicationTree(
+        string $sourceRoot,
+        string $domainRoot,
+        bool $preserveClientData = false
+    ): void {
         $sourceRoot = rtrim(str_replace('\\', '/', $sourceRoot), '/');
         $domainRoot = rtrim(str_replace('\\', '/', $domainRoot), '/');
         if (!is_dir($domainRoot) && !@mkdir($domainRoot, 0755, true) && !is_dir($domainRoot)) {
@@ -953,11 +1240,15 @@ BASH;
             $from = $sourceRoot . '/' . $item;
             $to = $domainRoot . '/' . $item;
             if (is_dir($from)) {
+                if ($item === 'storage' && $preserveClientData) {
+                    $this->copyStorageSkeleton($from, $to, true);
+                    continue;
+                }
                 if (is_dir($to) || is_file($to) || is_link($to)) {
                     $this->hostingerSsh()->deletePath($to);
                 }
                 if ($item === 'storage') {
-                    $this->copyStorageSkeleton($from, $to);
+                    $this->copyStorageSkeleton($from, $to, false);
                     continue;
                 }
                 if ($item === 'bootstrap') {
@@ -985,7 +1276,7 @@ BASH;
         ]);
     }
 
-    protected function copyStorageSkeleton(string $src, string $dst): void
+    protected function copyStorageSkeleton(string $src, string $dst, bool $preserveApp = false): void
     {
         if (!is_dir($dst) && !@mkdir($dst, 0755, true) && !is_dir($dst)) {
             throw new RuntimeException('Could not create storage directory.');
@@ -1000,6 +1291,18 @@ BASH;
             }
             $from = $src . '/' . $item;
             $to = $dst . '/' . $item;
+
+            // Keep child uploads/public files when refreshing from master.
+            if ($preserveApp && $item === 'app') {
+                if (!is_dir($to) && !@mkdir($to, 0755, true) && !is_dir($to)) {
+                    throw new RuntimeException('Could not create storage/app directory.');
+                }
+                if (!is_dir($to . '/public') && !@mkdir($to . '/public', 0755, true) && !is_dir($to . '/public')) {
+                    throw new RuntimeException('Could not create storage/app/public directory.');
+                }
+                continue;
+            }
+
             if (!is_dir($from)) {
                 // Keep .gitignore placeholders; skip log/cache payloads
                 if (str_ends_with($item, '.log') || $item === 'laravel.log') {
@@ -1017,7 +1320,7 @@ BASH;
                 || str_contains($from, '/framework/views')
                 || str_contains($from, '/logs')
             ) {
-                $this->copyStorageSkeleton($from, $to);
+                $this->copyStorageSkeleton($from, $to, false);
                 continue;
             }
             $this->copyDirectory($from, $to);

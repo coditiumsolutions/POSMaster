@@ -5,8 +5,9 @@
     <div>
         <h1 class="h3 page-heading invoice-details-heading mb-1">New Setup</h1>
         <p class="text-muted mb-0">
-            Create a separate POS copy and blank database on Hostinger for another customer.
-            The live POSMaster project is never changed.
+            Create a separate POS copy and blank database on Hostinger for another customer,
+            or refresh an existing child project’s design and code from this master.
+            The live POSMaster project is never changed by Create.
         </p>
     </div>
     <a href="{{ route('setup.index') }}" class="btn btn-outline-secondary btn-sm">Back to Setup</a>
@@ -18,7 +19,7 @@
 
 @if($errors->any())
     <div class="alert alert-danger">
-        <div class="fw-semibold mb-1">Could not create the new project</div>
+        <div class="fw-semibold mb-1">Could not complete New Setup action</div>
         <ul class="mb-0">
             @foreach($errors->all() as $error)
                 <li>{{ $error }}</li>
@@ -118,6 +119,34 @@
     </div>
 @endif
 
+@if(!empty($refreshResult))
+    <div class="border rounded p-3 mb-4" style="background:#eff6ff;">
+        <h2 class="h6 mb-2">Refreshed successfully</h2>
+        <div class="row g-2 small">
+            <div class="col-md-6"><strong>Domain:</strong> {{ $refreshResult['domain'] ?? '—' }}</div>
+            <div class="col-md-6"><strong>URL:</strong> <a href="{{ $refreshResult['url'] ?? '#' }}" target="_blank" rel="noopener">{{ $refreshResult['url'] ?? '—' }}</a></div>
+            <div class="col-md-6"><strong>Folder:</strong> {{ $refreshResult['folder'] ?? '—' }}</div>
+        </div>
+        @if(!empty($refreshResult['steps']))
+            <details class="small mt-2">
+                <summary>Refresh steps</summary>
+                <ol class="mb-0 mt-1">
+                    @foreach($refreshResult['steps'] as $step)
+                        <li>{{ $step }}</li>
+                    @endforeach
+                </ol>
+            </details>
+        @endif
+        @if(!empty($refreshResult['notes']))
+            <ul class="small mb-0 mt-2">
+                @foreach($refreshResult['notes'] as $note)
+                    <li>{{ $note }}</li>
+                @endforeach
+            </ul>
+        @endif
+    </div>
+@endif
+
 <form method="POST" action="{{ route('setup.new.store') }}" class="border rounded p-3 bg-light" id="newSetupForm">
     @csrf
     <div class="row g-3">
@@ -179,6 +208,68 @@
     </div>
 </form>
 
+<div class="border rounded p-3 bg-white mt-4" id="refreshSetupCard">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+        <div>
+            <h2 class="h5 mb-1">Refresh existing project from master</h2>
+            <p class="small text-muted mb-0">
+                Push the latest design and code from this master into one child project.
+                The child’s database, <code>.env</code>, and uploaded files stay unchanged.
+            </p>
+        </div>
+    </div>
+
+    <div class="alert alert-warning py-2 small mb-3">
+        Reserved / master sites (for example <code>posmaster</code>) cannot be selected.
+        Incomplete empty shells are not refreshable — finish Create New Project first.
+        Schema migrations are not run by this action.
+    </div>
+
+    @if(empty($refreshTargets))
+        <div class="alert alert-secondary mb-0 small">
+            No refreshable child projects found under <code>*.{{ $baseDomain }}</code> yet.
+            Create a project above first, then return here to refresh it.
+        </div>
+    @else
+        <form method="POST" action="{{ route('setup.new.refresh') }}" id="refreshSetupForm">
+            @csrf
+            <div class="row g-3">
+                <div class="col-md-8">
+                    <label class="form-label" for="refresh_subdomain">Child project *</label>
+                    <select id="refresh_subdomain" name="subdomain" class="form-select" required @disabled(!$configured)>
+                        <option value="">Select a project…</option>
+                        @foreach($refreshTargets as $target)
+                            <option value="{{ $target['subdomain'] }}" @selected(old('subdomain') === $target['subdomain'])>
+                                {{ $target['subdomain'] }}.{{ $baseDomain }} — {{ $target['url'] }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="col-12">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" value="1" id="confirm_refresh" name="confirm_refresh" required>
+                        <label class="form-check-label" for="confirm_refresh">
+                            I understand this overwrites <strong>code and design</strong> on the selected project only,
+                            and will <strong>not</strong> change its database or settings.
+                        </label>
+                    </div>
+                </div>
+                <div class="col-12 d-flex gap-2 align-items-center flex-wrap">
+                    <button type="submit" class="btn btn-outline-primary" @disabled(!$configured) id="refreshSetupSubmit">
+                        Refresh Project
+                    </button>
+                    <span class="small text-muted" id="refreshSetupHint">Usually 1–3 minutes (file deploy only).</span>
+                </div>
+                <div class="col-12 d-none" id="refreshSetupProgress">
+                    <div class="alert alert-warning mb-0 py-2 small">
+                        Refreshing project… keep this tab open. Do not refresh. You will see success or an error when it finishes.
+                    </div>
+                </div>
+            </div>
+        </form>
+    @endif
+</div>
+
 <script>
 (function () {
     const form = document.getElementById('newSetupForm');
@@ -195,6 +286,20 @@
         progress?.classList.remove('d-none');
     });
 
+    const refreshForm = document.getElementById('refreshSetupForm');
+    const refreshBtn = document.getElementById('refreshSetupSubmit');
+    const refreshHint = document.getElementById('refreshSetupHint');
+    const refreshProgress = document.getElementById('refreshSetupProgress');
+
+    refreshForm?.addEventListener('submit', function () {
+        if (refreshBtn) {
+            refreshBtn.disabled = true;
+            refreshBtn.textContent = 'Refreshing… please wait';
+        }
+        if (refreshHint) refreshHint.textContent = 'Working… this can take a few minutes.';
+        refreshProgress?.classList.remove('d-none');
+    });
+
     // If the browser restores this page from cache after a failed/hung submit, re-enable the button.
     window.addEventListener('pageshow', function () {
         if (btn && !btn.dataset.keepDisabled) {
@@ -203,6 +308,13 @@
         }
         progress?.classList.add('d-none');
         if (hint) hint.textContent = 'Usually 1–3 minutes (website + database + file deploy).';
+
+        if (refreshBtn && !refreshBtn.dataset.keepDisabled) {
+            refreshBtn.disabled = {{ $configured ? 'false' : 'true' }};
+            refreshBtn.textContent = 'Refresh Project';
+        }
+        refreshProgress?.classList.add('d-none');
+        if (refreshHint) refreshHint.textContent = 'Usually 1–3 minutes (file deploy only).';
     });
 
     document.getElementById('subdomain')?.addEventListener('input', function (e) {

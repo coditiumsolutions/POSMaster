@@ -23,6 +23,8 @@ class NewSetupController extends Controller
             'defaultAdminUsername' => (string) config('new_setup.default_admin_username'),
             'defaultAdminPassword' => (string) config('new_setup.default_admin_password'),
             'result' => session('new_setup_result'),
+            'refreshResult' => session('new_setup_refresh_result'),
+            'refreshTargets' => $service->listRefreshableProjects(),
             // Master always shows token management (add or replace)
             'showHostingerTokenForm' => true,
             'hostingerTokenSaved' => !$service->needsHostingerApiToken(),
@@ -93,6 +95,39 @@ class NewSetupController extends Controller
         return redirect()
             ->route('setup.new')
             ->with('success', 'Hostinger API token saved. New Setup is ready.');
+    }
+
+    public function refresh(Request $request, NewClientSetupService $service)
+    {
+        $this->authorizeMasterSetup();
+
+        @ignore_user_abort(true);
+        @ini_set('max_execution_time', '0');
+        @ini_set('max_input_time', '0');
+        @set_time_limit(0);
+
+        $validated = $request->validate([
+            'subdomain' => ['required', 'string', 'max:40', 'regex:/^[a-z0-9]+(-[a-z0-9]+)*$/'],
+            'confirm_refresh' => ['accepted'],
+        ], [
+            'confirm_refresh.accepted' => 'You must confirm this will overwrite code/design on the selected project only.',
+            'subdomain.regex' => 'Subdomain may use lowercase letters, numbers, and hyphens only.',
+        ]);
+
+        try {
+            $result = $service->refreshFromMaster(strtolower($validated['subdomain']));
+        } catch (Throwable $e) {
+            report($e);
+
+            return back()
+                ->withInput()
+                ->withErrors(['refresh' => $e->getMessage()]);
+        }
+
+        return redirect()
+            ->route('setup.new')
+            ->with('new_setup_refresh_result', $result)
+            ->with('success', 'Project refreshed from master successfully.');
     }
 
     /**

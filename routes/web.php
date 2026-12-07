@@ -61,6 +61,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/setup/new', [NewSetupController::class, 'create'])->name('setup.new');
         Route::post('/setup/new', [NewSetupController::class, 'store'])->name('setup.new.store');
         Route::post('/setup/new/hostinger-token', [NewSetupController::class, 'storeHostingerToken'])->name('setup.new.hostinger-token');
+        Route::post('/setup/new/refresh', [NewSetupController::class, 'refresh'])->name('setup.new.refresh');
     });
 
 
