@@ -374,8 +374,14 @@ class NewClientSetupService
         }
         $steps[] = 'Child .env restored and verified (database settings unchanged).';
 
+        // Master file-cache / ActiveDatabase profile cache must never stay on the child —
+        // that was causing chicken (etc.) to keep using the posmaster database at runtime.
+        $this->wipeChildVolatileCaches($ssh, $domainRoot);
+        $steps[] = 'Cleared child file caches (prevents master DB profile cache leaking).';
+
         $ssh->ensureDirs([
             $domainRoot . '/storage/framework/cache',
+            $domainRoot . '/storage/framework/cache/data',
             $domainRoot . '/storage/framework/sessions',
             $domainRoot . '/storage/framework/views',
             $domainRoot . '/storage/logs',
@@ -386,6 +392,24 @@ class NewClientSetupService
         $this->clearChildLaravelCaches($ssh, $domainRoot);
         $steps[] = 'Laravel caches cleared on child site.';
 
+        // Rewrite configuration_profiles / users.project_name on the CHILD database only
+        // (via PDO using the locked .env). Never leave profiles pointing at posmaster.
+        $locked = $this->lockChildDatabaseProfilesToEnv($envSnapshot, $subdomain);
+        if ($locked['ok']) {
+            $steps[] = 'Child configuration profiles locked to ' . ($locked['database'] ?? 'child database') . '.';
+        } else {
+            $steps[] = 'Profile lock skipped: ' . ($locked['error'] ?? 'unknown');
+        }
+
+        // Final .env assertion after all post-steps.
+        $ssh->uploadString($envPath, $envSnapshot);
+        $finalDb = $this->readEnvKey($ssh->readFile($envPath) ?? '', 'DB_DATABASE');
+        if ($finalDb !== $dbNameBefore) {
+            throw new RuntimeException(
+                "Child database name drifted to [{$finalDb}] after refresh; expected [{$dbNameBefore}]."
+            );
+        }
+
         return [
             'domain' => $fullDomain,
             'url' => 'https://' . $fullDomain,
@@ -393,8 +417,9 @@ class NewClientSetupService
             'provider' => 'hostinger',
             'steps' => $steps,
             'notes' => [
-                'Design/code only — MySQL database was not modified.',
+                'Design/code only — MySQL business data was not imported or wiped.',
                 'Child .env database settings were locked and restored.',
+                'Configuration profiles were forced to the child database (not posmaster).',
                 'Uploaded files under storage/app were preserved.',
                 'No schema import, migrate, or data re-seed was run.',
             ],
@@ -1063,7 +1088,10 @@ cp -a "$ENV_BAK" "$DOMAIN_ROOT/.env"
 rm -f "$ENV_BAK"
 rm -rf "$STAGING"
 
-mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs storage/app/public bootstrap/cache
+# Never keep master's framework/file caches on the child (ActiveDatabase leak).
+rm -rf storage/framework/cache storage/framework/sessions storage/framework/views
+mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs storage/app/public bootstrap/cache
+find bootstrap/cache -mindepth 1 ! -name .gitignore ! -name packages.php ! -name services.php -exec rm -rf {} + >/dev/null 2>&1 || true
 chmod -R ug+rwx storage bootstrap/cache || true
 
 # Hostinger cannot symlink; publish a real public_html from public/
@@ -1305,7 +1333,10 @@ BASH;
             $to = $domainRoot . '/' . $item;
             if (is_dir($from)) {
                 if ($item === 'storage' && $preserveClientData) {
-                    $this->copyStorageSkeleton($from, $to, true);
+                    // Design refresh: keep child uploads only. Never copy master's
+                    // framework cache/sessions (ActiveDatabase profile cache was leaking
+                    // posmaster DB credentials onto children).
+                    $this->preserveChildStorageForRefresh($to);
                     continue;
                 }
                 if (is_dir($to) || is_file($to) || is_link($to)) {
@@ -1321,6 +1352,10 @@ BASH;
                 }
                 $this->copyDirectory($from, $to);
             } else {
+                // Never overwrite child .env even if exclude list is bypassed.
+                if ($preserveClientData && ($item === '.env' || str_starts_with($item, '.env.'))) {
+                    continue;
+                }
                 if (is_dir($to)) {
                     $this->hostingerSsh()->deletePath($to);
                 }
@@ -1332,12 +1367,87 @@ BASH;
 
         $this->hostingerSsh()->ensureDirs([
             $domainRoot . '/storage/framework/cache',
+            $domainRoot . '/storage/framework/cache/data',
             $domainRoot . '/storage/framework/sessions',
             $domainRoot . '/storage/framework/views',
             $domainRoot . '/storage/logs',
             $domainRoot . '/storage/app/public',
             $domainRoot . '/bootstrap/cache',
         ]);
+
+        if ($preserveClientData) {
+            // Belt-and-suspenders: if a master .env was somehow copied, remove it.
+            // Caller restores the snapshot afterward.
+            foreach (['.env.backup', '.env.bak', '.env.copy'] as $envJunk) {
+                $junk = $domainRoot . '/' . $envJunk;
+                if (is_file($junk)) {
+                    @unlink($junk);
+                }
+            }
+        }
+    }
+
+    /**
+     * Keep child storage/app uploads; recreate empty framework cache dirs.
+     * Do not copy any files from the master's storage tree.
+     */
+    protected function preserveChildStorageForRefresh(string $childStorageRoot): void
+    {
+        $childStorageRoot = rtrim(str_replace('\\', '/', $childStorageRoot), '/');
+        if (!is_dir($childStorageRoot) && !@mkdir($childStorageRoot, 0755, true) && !is_dir($childStorageRoot)) {
+            throw new RuntimeException('Could not create child storage directory.');
+        }
+
+        // Wipe volatile dirs that may contain master's ActiveDatabase / config cache.
+        foreach ([
+            $childStorageRoot . '/framework/cache',
+            $childStorageRoot . '/framework/sessions',
+            $childStorageRoot . '/framework/views',
+            $childStorageRoot . '/logs',
+        ] as $volatile) {
+            $this->deleteDirectoryContents($volatile);
+            if (!is_dir($volatile) && !@mkdir($volatile, 0755, true) && !is_dir($volatile)) {
+                throw new RuntimeException('Could not recreate storage dir: ' . $volatile);
+            }
+        }
+
+        $cacheData = $childStorageRoot . '/framework/cache/data';
+        if (!is_dir($cacheData) && !@mkdir($cacheData, 0755, true) && !is_dir($cacheData)) {
+            throw new RuntimeException('Could not recreate storage/framework/cache/data.');
+        }
+
+        foreach ([
+            $childStorageRoot . '/app',
+            $childStorageRoot . '/app/public',
+            $childStorageRoot . '/framework',
+        ] as $keep) {
+            if (!is_dir($keep) && !@mkdir($keep, 0755, true) && !is_dir($keep)) {
+                throw new RuntimeException('Could not ensure storage path: ' . $keep);
+            }
+        }
+    }
+
+    protected function deleteDirectoryContents(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        $items = scandir($dir);
+        if ($items === false) {
+            return;
+        }
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..' || $item === '.gitignore') {
+                continue;
+            }
+            $path = $dir . '/' . $item;
+            if (is_dir($path) && !is_link($path)) {
+                $this->deleteDirectoryContents($path);
+                @rmdir($path);
+            } else {
+                @unlink($path);
+            }
+        }
     }
 
     protected function copyStorageSkeleton(string $src, string $dst, bool $preserveApp = false): void
@@ -1410,6 +1520,56 @@ BASH;
     }
 
     /**
+     * Remove volatile cache/session/view files on the child (local or remote).
+     * Keeps bootstrap/cache/packages.php and services.php when present.
+     */
+    protected function wipeChildVolatileCaches(HostingerSshClient $ssh, string $domainRoot): void
+    {
+        $frameworkPaths = [
+            $domainRoot . '/storage/framework/cache',
+            $domainRoot . '/storage/framework/cache/data',
+            $domainRoot . '/storage/framework/sessions',
+            $domainRoot . '/storage/framework/views',
+        ];
+        $bootstrapCache = $domainRoot . '/bootstrap/cache';
+
+        if ($ssh->isLocalMode()) {
+            foreach ($frameworkPaths as $dir) {
+                $this->deleteDirectoryContents($dir);
+                if (!is_dir($dir)) {
+                    @mkdir($dir, 0755, true);
+                }
+            }
+            if (is_dir($bootstrapCache)) {
+                foreach (scandir($bootstrapCache) ?: [] as $item) {
+                    if (in_array($item, ['.', '..', '.gitignore', 'packages.php', 'services.php'], true)) {
+                        continue;
+                    }
+                    $path = $bootstrapCache . '/' . $item;
+                    if (is_file($path) || is_link($path)) {
+                        @unlink($path);
+                    } elseif (is_dir($path)) {
+                        $this->deleteDirectoryContents($path);
+                        @rmdir($path);
+                    }
+                }
+            }
+
+            return;
+        }
+
+        $cmds = [];
+        foreach ($frameworkPaths as $dir) {
+            $cmds[] = 'mkdir -p ' . $this->bashQuote($dir);
+            $cmds[] = 'find ' . $this->bashQuote($dir) . ' -mindepth 1 ! -name .gitignore -exec rm -rf {} + >/dev/null 2>&1 || true';
+        }
+        $cmds[] = 'mkdir -p ' . $this->bashQuote($bootstrapCache);
+        $cmds[] = 'find ' . $this->bashQuote($bootstrapCache)
+            . ' -mindepth 1 ! -name .gitignore ! -name packages.php ! -name services.php -exec rm -rf {} + >/dev/null 2>&1 || true';
+        $ssh->run('bash -lc ' . $this->bashQuote(implode(' ; ', $cmds)), 180);
+    }
+
+    /**
      * Clear compiled/config caches on a child site after design refresh.
      * Avoids a stale config.php from master pointing the child at the wrong database.
      */
@@ -1422,7 +1582,7 @@ BASH;
                     if ($item === '.' || $item === '..' || $item === '.gitignore') {
                         continue;
                     }
-                    // Keep package discovery manifests; drop cached config/routes/services dumps that embed env.
+                    // Keep package discovery manifests; drop cached config/routes dumps that embed env.
                     if (in_array($item, ['packages.php', 'services.php'], true)) {
                         continue;
                     }
@@ -1432,36 +1592,126 @@ BASH;
                     }
                 }
             }
-            foreach ([
-                '/storage/framework/views',
-                '/storage/framework/cache/data',
-                '/storage/framework/cache',
-            ] as $rel) {
-                $dir = $domainRoot . $rel;
-                if (!is_dir($dir)) {
-                    continue;
-                }
-                foreach (scandir($dir) ?: [] as $item) {
-                    if ($item === '.' || $item === '..' || $item === '.gitignore') {
-                        continue;
-                    }
-                    $path = $dir . '/' . $item;
-                    if (is_file($path)) {
-                        @unlink($path);
-                    }
-                }
-            }
+            $this->wipeChildVolatileCaches($ssh, $domainRoot);
 
             return;
         }
 
         $post = 'cd ' . $this->bashQuote($domainRoot)
             . ' && rm -f bootstrap/cache/config.php bootstrap/cache/routes-v7.php bootstrap/cache/events.php >/dev/null 2>&1 || true'
+            . ' && find storage/framework/cache storage/framework/sessions storage/framework/views -mindepth 1 ! -name .gitignore -exec rm -rf {} + >/dev/null 2>&1 || true'
             . ' && php artisan config:clear >/dev/null 2>&1 || true'
             . ' && php artisan route:clear >/dev/null 2>&1 || true'
             . ' && php artisan view:clear >/dev/null 2>&1 || true'
             . ' && php artisan cache:clear >/dev/null 2>&1 || true';
         $ssh->run('bash -lc ' . $this->bashQuote($post), 180);
+    }
+
+    /**
+     * Force the child's configuration_profiles (and users.project_name) to the
+     * database named in the preserved child .env — never posmaster/master.
+     *
+     * @return array{ok:bool,database?:string,error?:string}
+     */
+    protected function lockChildDatabaseProfilesToEnv(string $envSnapshot, string $subdomain): array
+    {
+        $dbHost = $this->readEnvKey($envSnapshot, 'DB_HOST') ?: '127.0.0.1';
+        $dbPort = $this->readEnvKey($envSnapshot, 'DB_PORT') ?: '3306';
+        $dbName = $this->readEnvKey($envSnapshot, 'DB_DATABASE');
+        $dbUser = $this->readEnvKey($envSnapshot, 'DB_USERNAME');
+        $dbPass = $this->readEnvKey($envSnapshot, 'DB_PASSWORD');
+
+        if ($dbName === '' || $dbUser === '') {
+            return ['ok' => false, 'error' => 'Child .env is missing DB_DATABASE/DB_USERNAME.'];
+        }
+
+        // Refuse to lock a child onto the master database name.
+        $masterDb = trim((string) config('database.connections.mysql.database', ''));
+        if ($masterDb !== '' && strcasecmp($dbName, $masterDb) === 0) {
+            return [
+                'ok' => false,
+                'error' => "Child .env already points at master database [{$masterDb}]; fix the child .env first.",
+            ];
+        }
+        if (stripos($dbName, 'posmaster') !== false && strcasecmp($subdomain, 'posmaster') !== 0) {
+            return [
+                'ok' => false,
+                'error' => "Child .env DB_DATABASE [{$dbName}] looks like the master DB.",
+            ];
+        }
+
+        try {
+            $dsn = "mysql:host={$dbHost};port={$dbPort};dbname={$dbName};charset=utf8mb4";
+            $pdo = new \PDO($dsn, $dbUser, $dbPass, [
+                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                \PDO::ATTR_TIMEOUT => 15,
+            ]);
+
+            $hasProfiles = (int) $pdo->query(
+                "SELECT COUNT(*) FROM information_schema.tables
+                 WHERE table_schema = " . $pdo->quote($dbName) . "
+                   AND table_name = 'configuration_profiles'"
+            )->fetchColumn();
+
+            if ($hasProfiles > 0) {
+                $profileName = ucfirst($subdomain);
+                $stmt = $pdo->prepare(
+                    'UPDATE configuration_profiles
+                     SET db_host = ?, db_port = ?, db_database = ?, db_username = ?, db_password = ?, updated_date = NOW()'
+                );
+                $stmt->execute([$dbHost, $dbPort, $dbName, $dbUser, $dbPass]);
+
+                // Ensure one active profile for this child project.
+                $pdo->exec('UPDATE configuration_profiles SET is_active = 0');
+                $exists = (int) $pdo->query(
+                    'SELECT COUNT(*) FROM configuration_profiles WHERE profile_name = ' . $pdo->quote($profileName)
+                )->fetchColumn();
+                if ($exists > 0) {
+                    $pdo->prepare(
+                        'UPDATE configuration_profiles
+                         SET is_active = 1, db_host = ?, db_port = ?, db_database = ?, db_username = ?, db_password = ?, updated_date = NOW()
+                         WHERE profile_name = ?'
+                    )->execute([$dbHost, $dbPort, $dbName, $dbUser, $dbPass, $profileName]);
+                } else {
+                    $firstUid = (int) $pdo->query('SELECT uid FROM configuration_profiles ORDER BY uid ASC LIMIT 1')->fetchColumn();
+                    if ($firstUid > 0) {
+                        $pdo->prepare(
+                            'UPDATE configuration_profiles
+                             SET profile_name = ?, is_active = 1, db_host = ?, db_port = ?, db_database = ?, db_username = ?, db_password = ?, updated_date = NOW()
+                             WHERE uid = ?'
+                        )->execute([$profileName, $dbHost, $dbPort, $dbName, $dbUser, $dbPass, $firstUid]);
+                    }
+                }
+
+                // Any profile still referencing posmaster gets forced back to this child DB and deactivated.
+                $pdo->prepare(
+                    "UPDATE configuration_profiles
+                     SET db_host = ?, db_port = ?, db_database = ?, db_username = ?, db_password = ?, is_active = 0, updated_date = NOW()
+                     WHERE (db_database LIKE '%posmaster%' OR db_username LIKE '%posmaster%')
+                       AND profile_name <> ?"
+                )->execute([$dbHost, $dbPort, $dbName, $dbUser, $dbPass, $profileName]);
+            }
+
+            $hasProjectName = (int) $pdo->query(
+                "SELECT COUNT(*) FROM information_schema.columns
+                 WHERE table_schema = " . $pdo->quote($dbName) . "
+                   AND table_name = 'users' AND column_name = 'project_name'"
+            )->fetchColumn();
+            if ($hasProjectName > 0) {
+                $profileName = ucfirst($subdomain);
+                $pdo->prepare(
+                    "UPDATE users
+                     SET project_name = ?
+                     WHERE project_name IS NULL
+                        OR project_name = ''
+                        OR project_name IN ('Default', 'Default Configuration', 'LipSip', 'posmaster', 'POSMaster', 'poultry')"
+                )->execute([$profileName]);
+            }
+
+            return ['ok' => true, 'database' => $dbName];
+        } catch (Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
     }
 
     protected function readEnvKey(string $envContents, string $key): string

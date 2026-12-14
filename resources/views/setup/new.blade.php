@@ -214,7 +214,8 @@
             <h2 class="h5 mb-1">Refresh existing project from master</h2>
             <p class="small text-muted mb-0">
                 Push the latest <strong>design and code only</strong> from this master into one child project.
-                The child’s MySQL database, <code>.env</code> (DB settings), and uploaded files are never changed.
+                The child’s MySQL database name stays its own (never switches to posmaster),
+                and <code>.env</code> / uploads are preserved.
             </p>
         </div>
     </div>
