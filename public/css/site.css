@@ -885,7 +885,7 @@ a.pos-nav-link:hover { background: rgba(255, 255, 255, 0.06); color: #fff; text-
 }
 
 .pos-qty-stepper .qty-input {
-  width: 2.25rem;
+  width: 2.85rem;
   height: 1.55rem;
   min-height: 1.55rem;
   text-align: center;
@@ -897,6 +897,23 @@ a.pos-nav-link:hover { background: rgba(255, 255, 255, 0.06); color: #fff; text-
 
 .pos-qty-stepper .qty-input::-webkit-outer-spin-button,
 .pos-qty-stepper .qty-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.pos-line-total-input {
+  width: 4.75rem;
+  height: 1.55rem;
+  min-height: 1.55rem;
+  text-align: right;
+  padding: 0.05rem 0.3rem;
+  font-size: 0.8rem;
+  display: inline-block;
+  -moz-appearance: textfield;
+}
+
+.pos-line-total-input::-webkit-outer-spin-button,
+.pos-line-total-input::-webkit-inner-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }

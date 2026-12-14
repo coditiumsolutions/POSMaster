@@ -261,11 +261,11 @@ class POSController extends Controller
                     );
                 }
 
-                $lineTotal = $quantity * $unitPrice;
-                $discountAmount = $lineTotal * ($discountPercent / 100);
-                $taxableAmount = $lineTotal - $discountAmount;
-                $taxAmount = $taxableAmount * ($taxPercent / 100);
-                $totalAmount = $taxableAmount + $taxAmount;
+                $lineTotal = round($quantity * $unitPrice, 2);
+                $discountAmount = round($lineTotal * ($discountPercent / 100), 2);
+                $taxableAmount = round($lineTotal - $discountAmount, 2);
+                $taxAmount = round($taxableAmount * ($taxPercent / 100), 2);
+                $totalAmount = round($taxableAmount + $taxAmount, 2);
 
                 SalesInvoiceDetail::create([
                     'sales_invoice_uid' => $invoice->uid,

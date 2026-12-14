@@ -7,7 +7,7 @@ use App\Models\CustomerPayment;
 use App\Models\SalesInvoice;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Pagination\LengthAwarePaginator;
 
 class BillingController extends Controller
 {
@@ -86,48 +86,127 @@ class BillingController extends Controller
         ]);
     }
 
-    /** Collections summary for Billing Month / Year. */
+    /** Collections summary for Billing Month / Year (POS paid invoices + receipt payments). */
     public function collections(Request $request)
     {
         [$billingMonth, $billingYear, $from, $to] = $this->resolveBillingPeriod($request);
 
-        $monthlyCustomerUids = Customer::query()
-            ->where('customer_type', 'monthly')
-            ->pluck('uid');
+        // POS cash/credit receipts live on sales_invoices.paid_amount (createSale does not
+        // write customer_payments). Include those, plus explicit CustomerPayment receipts.
+        $invoiceBase = SalesInvoice::query()
+            ->where('invoice_status', '!=', 'Cancelled')
+            ->where('invoice_status', '!=', 'Return')
+            ->where('invoice_status', '!=', 'Wastage')
+            ->where('paid_amount', '>', 0)
+            ->whereDate('invoice_date', '>=', $from)
+            ->whereDate('invoice_date', '<=', $to);
 
-        $paymentsQuery = CustomerPayment::with('customer')
-            ->whereIn('customer_uid', $monthlyCustomerUids)
+        $receiptBase = CustomerPayment::query()
             ->whereDate('payment_date', '>=', $from)
-            ->whereDate('payment_date', '<=', $to)
-            ->orderByDesc('payment_date')
-            ->orderByDesc('uid');
+            ->whereDate('payment_date', '<=', $to);
 
-        $payments = (clone $paymentsQuery)->paginate(50)->withQueryString();
+        $invoiceRows = (clone $invoiceBase)
+            ->with(['customer', 'paymentMethod'])
+            ->orderByDesc('invoice_date')
+            ->orderByDesc('uid')
+            ->get()
+            ->map(function (SalesInvoice $invoice) {
+                return (object) [
+                    'ref_no' => $invoice->invoice_no,
+                    'collection_date' => $invoice->invoice_date,
+                    'customer_name' => optional($invoice->customer)->customer_name ?: 'Walk-in',
+                    'payment_mode' => optional($invoice->paymentMethod)->payment_method_name
+                        ?: ($invoice->pos_type ?: 'Cash'),
+                    'amount' => (float) $invoice->paid_amount,
+                    'reference' => trim(($invoice->pos_type ?: '') . ($invoice->remarks ? ' · ' . $invoice->remarks : '')),
+                    'source' => 'invoice',
+                    'unapplied_amount' => 0.0,
+                    'sort_ts' => optional($invoice->invoice_date)->timestamp ?? 0,
+                    'sort_uid' => (int) $invoice->uid,
+                ];
+            });
+
+        $receiptRows = (clone $receiptBase)
+            ->with('customer')
+            ->orderByDesc('payment_date')
+            ->orderByDesc('uid')
+            ->get()
+            ->map(function (CustomerPayment $payment) {
+                $amount = (float) $payment->amount;
+                $applied = (float) ($payment->applied_to_invoice_amount ?? 0);
+                return (object) [
+                    'ref_no' => $payment->payment_no,
+                    'collection_date' => $payment->payment_date,
+                    'customer_name' => optional($payment->customer)->customer_name ?: '—',
+                    'payment_mode' => $payment->payment_mode ?: 'Receipt',
+                    'amount' => $amount,
+                    'reference' => $payment->reference_no ?: ($payment->remarks ?: 'Customer payment'),
+                    'source' => 'receipt',
+                    // Applied receipt amounts are already on invoice.paid_amount — keep only unapplied for totals.
+                    'unapplied_amount' => max(0, $amount - $applied),
+                    'sort_ts' => optional($payment->payment_date)->timestamp ?? 0,
+                    'sort_uid' => (int) $payment->uid,
+                ];
+            });
+
+        $invoicePaid = (float) $invoiceRows->sum('amount');
+        $receiptUnapplied = (float) $receiptRows->sum('unapplied_amount');
 
         $summary = [
-            'payment_count' => (clone $paymentsQuery)->count(),
-            'total_collected' => (float) (clone $paymentsQuery)->sum('amount'),
-            'applied_to_invoices' => (float) (clone $paymentsQuery)->sum('applied_to_invoice_amount'),
+            'payment_count' => $invoiceRows->count() + $receiptRows->count(),
+            'total_collected' => $invoicePaid + $receiptUnapplied,
+            'applied_to_invoices' => $invoicePaid,
+            'unapplied' => $receiptUnapplied,
         ];
-        $summary['unapplied'] = max(0, $summary['total_collected'] - $summary['applied_to_invoices']);
 
-        $byMode = CustomerPayment::query()
-            ->selectRaw('payment_mode, COUNT(*) as cnt, COALESCE(SUM(amount),0) as total')
-            ->whereIn('customer_uid', $monthlyCustomerUids)
-            ->whereDate('payment_date', '>=', $from)
-            ->whereDate('payment_date', '<=', $to)
-            ->groupBy('payment_mode')
-            ->orderBy('payment_mode')
-            ->get();
+        $allRows = $invoiceRows->concat($receiptRows)
+            ->sortByDesc(fn ($row) => sprintf('%015d-%010d', $row->sort_ts, $row->sort_uid))
+            ->values();
 
-        $byDay = CustomerPayment::query()
-            ->selectRaw('DATE(payment_date) as pay_day, COUNT(*) as cnt, COALESCE(SUM(amount),0) as total')
-            ->whereIn('customer_uid', $monthlyCustomerUids)
-            ->whereDate('payment_date', '>=', $from)
-            ->whereDate('payment_date', '<=', $to)
-            ->groupBy(DB::raw('DATE(payment_date)'))
-            ->orderBy('pay_day')
-            ->get();
+        $byMode = $allRows
+            ->groupBy(fn ($row) => $row->payment_mode ?: '—')
+            ->map(function ($group, $mode) {
+                $invoiceTotal = (float) $group->where('source', 'invoice')->sum('amount');
+                $receiptUnapplied = (float) $group->where('source', 'receipt')->sum('unapplied_amount');
+                return (object) [
+                    'payment_mode' => $mode,
+                    'cnt' => $group->count(),
+                    'total' => $invoiceTotal + $receiptUnapplied,
+                ];
+            })
+            ->filter(fn ($row) => $row->cnt > 0)
+            ->sortBy('payment_mode')
+            ->values();
+
+        $byDay = $allRows
+            ->groupBy(function ($row) {
+                return optional($row->collection_date)->format('Y-m-d') ?: '';
+            })
+            ->filter(fn ($group, $day) => $day !== '')
+            ->map(function ($group, $day) {
+                $invoiceTotal = (float) $group->where('source', 'invoice')->sum('amount');
+                $receiptUnapplied = (float) $group->where('source', 'receipt')->sum('unapplied_amount');
+                return (object) [
+                    'pay_day' => $day,
+                    'cnt' => $group->count(),
+                    'total' => $invoiceTotal + $receiptUnapplied,
+                ];
+            })
+            ->sortBy('pay_day')
+            ->values();
+
+        $page = max(1, (int) $request->get('page', 1));
+        $perPage = 50;
+        $payments = new LengthAwarePaginator(
+            $allRows->forPage($page, $perPage)->values(),
+            $allRows->count(),
+            $perPage,
+            $page,
+            [
+                'path' => $request->url(),
+                'query' => $request->query(),
+            ]
+        );
 
         return view('billing.collections', [
             'payments' => $payments,

@@ -8,7 +8,7 @@
         <div>
             <h1 class="h3 page-heading mb-1">Collections</h1>
             <p class="text-muted mb-0">
-                Collection summary for {{ $months[$billingMonth] ?? $billingMonth }} {{ $billingYear }}
+                POS sales and customer payment collections for {{ $months[$billingMonth] ?? $billingMonth }} {{ $billingYear }}
             </p>
         </div>
     </div>
@@ -130,26 +130,33 @@
                 <table class="table table-hover align-middle mb-0">
                     <thead>
                         <tr>
-                            <th>Payment No</th>
+                            <th>Ref No</th>
                             <th>Date</th>
                             <th>Customer</th>
                             <th>Mode</th>
                             <th class="text-end">Amount</th>
-                            <th>Reference</th>
+                            <th>Source / Reference</th>
                         </tr>
                     </thead>
                     <tbody>
                         @forelse($payments as $payment)
                             <tr>
-                                <td>{{ $payment->payment_no }}</td>
-                                <td>{{ optional($payment->payment_date)->format('d-M-Y') }}</td>
-                                <td>{{ optional($payment->customer)->customer_name ?: '—' }}</td>
+                                <td>{{ $payment->ref_no }}</td>
+                                <td>{{ optional($payment->collection_date)->format('d-M-Y') }}</td>
+                                <td>{{ $payment->customer_name ?: '—' }}</td>
                                 <td>{{ $payment->payment_mode ?: '—' }}</td>
                                 <td class="text-end">{{ number_format($payment->amount, 2) }}</td>
-                                <td><small>{{ $payment->reference_no ?: '—' }}</small></td>
+                                <td>
+                                    <small>
+                                        {{ ($payment->source ?? '') === 'receipt' ? 'Receipt' : 'POS / Invoice' }}
+                                        @if(!empty($payment->reference))
+                                            · {{ $payment->reference }}
+                                        @endif
+                                    </small>
+                                </td>
                             </tr>
                         @empty
-                            <tr><td colspan="6" class="text-center text-muted py-4">No payments found.</td></tr>
+                            <tr><td colspan="6" class="text-center text-muted py-4">No collections found for this period.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

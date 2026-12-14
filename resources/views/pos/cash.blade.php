@@ -150,8 +150,8 @@
                             <thead>
                                 <tr>
                                     <th>Product</th>
-                                    <th width="110" class="text-center">Qty</th>
-                                    <th width="72" class="text-end">Total</th>
+                                    <th width="120" class="text-center">Qty</th>
+                                    <th width="96" class="text-end">Total</th>
                                     <th width="28"></th>
                                 </tr>
                             </thead>
@@ -440,22 +440,55 @@ $(document).ready(function() {
 
     $(document).on('change', '.qty-input', function() {
         const index = $(this).data('index');
+        if (!cart[index]) return;
         const qty = parseFloat($(this).val());
         if (qty > 0) {
-            cart[index].quantity = qty;
+            clearLockedTotal(cart[index]);
+            cart[index].quantity = roundCartQty(qty);
             updateCart();
         } else {
-            $(this).val(cart[index].quantity);
+            $(this).val(formatCartQty(cart[index].quantity));
+        }
+    });
+
+    $(document).on('change', '.line-total-input', function() {
+        const index = $(this).data('index');
+        if (!cart[index]) return;
+        const amount = roundMoney($(this).val());
+        if (!(amount > 0)) {
+            $(this).val(lineItemNetTotal(cart[index]).toFixed(2));
+            return;
+        }
+        const qty = quantityFromLineTotal(cart[index], amount);
+        if (!(qty > 0)) {
+            $(this).val(lineItemNetTotal(cart[index]).toFixed(2));
+            return;
+        }
+        // Keep the exact rupees entered; derive qty from amount (do not re-round amount via qty × price).
+        cart[index].locked_total = amount;
+        cart[index].quantity = qty;
+        updateCart();
+    });
+
+    $(document).on('focus', '.line-total-input', function() {
+        this.select();
+    });
+
+    $(document).on('keydown', '.line-total-input', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            $(this).blur();
         }
     });
 
     $(document).on('click', '.qty-minus', function() {
         const index = $(this).data('index');
         if (!cart[index]) return;
+        clearLockedTotal(cart[index]);
         if (cart[index].quantity <= 1) {
             cart.splice(index, 1);
         } else {
-            cart[index].quantity -= 1;
+            cart[index].quantity = roundCartQty(cart[index].quantity - 1);
         }
         updateCart();
     });
@@ -463,7 +496,8 @@ $(document).ready(function() {
     $(document).on('click', '.qty-plus', function() {
         const index = $(this).data('index');
         if (!cart[index]) return;
-        cart[index].quantity += 1;
+        clearLockedTotal(cart[index]);
+        cart[index].quantity = roundCartQty(cart[index].quantity + 1);
         updateCart();
     });
 
@@ -501,13 +535,7 @@ $(document).ready(function() {
         const saleData = {
             customer_uid: null,
             payment_method_uid: cashPaymentMethodUid,
-            items: cart.map(item => ({
-                product_uid: item.uid,
-                quantity: item.quantity,
-                unit_price: item.price,
-                discount_percent: item.discount_percent,
-                tax_percent: item.tax_percent
-            })),
+            items: cart.map(item => saleItemPayload(item)),
             sub_total: subtotal,
             discount_amount: discount,
             tax_amount: tax,
@@ -727,6 +755,70 @@ function refreshChangeAmount() {
     $('#changeAmountInput').val(label);
 }
 
+function roundMoney(value) {
+    return Math.round((parseFloat(value) || 0) * 100) / 100;
+}
+
+function roundCartQty(qty) {
+    return Math.round((parseFloat(qty) || 0) * 1000) / 1000;
+}
+
+function formatCartQty(qty) {
+    const n = parseFloat(qty) || 0;
+    if (Number.isInteger(n)) return String(n);
+    return String(parseFloat(n.toFixed(3)));
+}
+
+function clearLockedTotal(item) {
+    if (!item) return;
+    delete item.locked_total;
+}
+
+function lineNetFactor(item) {
+    const discountFactor = 1 - ((parseFloat(item.discount_percent) || 0) / 100);
+    const taxFactor = 1 + ((parseFloat(item.tax_percent) || 0) / 100);
+    return discountFactor * taxFactor;
+}
+
+function lineItemNetTotal(item) {
+    if (item && item.locked_total != null) {
+        return roundMoney(item.locked_total);
+    }
+    const lineTotal = (parseFloat(item.quantity) || 0) * (parseFloat(item.price) || 0);
+    const discount = lineTotal * ((parseFloat(item.discount_percent) || 0) / 100);
+    const taxable = lineTotal - discount;
+    const tax = taxable * ((parseFloat(item.tax_percent) || 0) / 100);
+    return taxable + tax;
+}
+
+/** Derive quantity from a desired line total: qty = amount / (unit price × discount/tax factor). */
+function quantityFromLineTotal(item, desiredTotal) {
+    const price = parseFloat(item.price) || 0;
+    if (price <= 0) return 0;
+    const divisor = price * lineNetFactor(item);
+    if (divisor <= 0) return 0;
+    // Keep full precision so amount ÷ price does not drift when amount is locked.
+    return desiredTotal / divisor;
+}
+
+function saleItemPayload(item) {
+    const qty = parseFloat(item.quantity) || 0;
+    let unitPrice = parseFloat(item.price) || 0;
+    if (item.locked_total != null && qty > 0) {
+        // Adjust unit price slightly so qty × price lands on the exact entered amount.
+        const factor = lineNetFactor(item);
+        const gross = factor > 0 ? roundMoney(item.locked_total) / factor : roundMoney(item.locked_total);
+        unitPrice = gross / qty;
+    }
+    return {
+        product_uid: item.uid,
+        quantity: qty,
+        unit_price: unitPrice,
+        discount_percent: item.discount_percent,
+        tax_percent: item.tax_percent
+    };
+}
+
 function updateCart() {
     const tbody = $('#cartItems');
     tbody.empty();
@@ -748,11 +840,25 @@ function updateCart() {
     let totalTax = 0;
 
     cart.forEach((item, index) => {
-        const lineTotal = item.quantity * item.price;
-        const discount = lineTotal * (item.discount_percent / 100);
-        const taxable = lineTotal - discount;
-        const tax = taxable * (item.tax_percent / 100);
-        const itemTotal = taxable + tax;
+        let lineTotal;
+        let discount;
+        let tax;
+        let itemTotal;
+
+        if (item.locked_total != null) {
+            itemTotal = roundMoney(item.locked_total);
+            const factor = lineNetFactor(item);
+            lineTotal = factor > 0 ? itemTotal / factor : itemTotal;
+            discount = lineTotal * ((parseFloat(item.discount_percent) || 0) / 100);
+            tax = (lineTotal - discount) * ((parseFloat(item.tax_percent) || 0) / 100);
+            item.quantity = quantityFromLineTotal(item, itemTotal);
+        } else {
+            lineTotal = item.quantity * item.price;
+            discount = lineTotal * (item.discount_percent / 100);
+            const taxable = lineTotal - discount;
+            tax = taxable * (item.tax_percent / 100);
+            itemTotal = taxable + tax;
+        }
 
         subtotal += lineTotal;
         totalDiscount += discount;
@@ -765,24 +871,27 @@ function updateCart() {
                 <td>
                     <div class="pos-qty-stepper">
                         <button type="button" class="btn btn-sm btn-outline-secondary qty-minus" data-index="${index}" aria-label="Decrease quantity">−</button>
-                        <input type="number" class="form-control form-control-sm qty-input" value="${item.quantity}"
-                               min="1" step="1" data-index="${index}">
+                        <input type="number" class="form-control form-control-sm qty-input" value="${formatCartQty(item.quantity)}"
+                               min="0.001" step="0.001" data-index="${index}">
                         <button type="button" class="btn btn-sm btn-outline-secondary qty-plus" data-index="${index}" aria-label="Increase quantity">+</button>
                     </div>
                 </td>
-                <td class="text-end"><small>Rs. ${itemTotal.toFixed(2)}</small></td>
+                <td class="text-end">
+                    <input type="number" class="form-control form-control-sm line-total-input pos-line-total-input" value="${roundMoney(itemTotal).toFixed(2)}"
+                           min="0.01" step="0.01" data-index="${index}" title="Enter amount to recalculate quantity" inputmode="decimal">
+                </td>
                 <td><button type="button" class="btn btn-sm btn-danger remove-item" data-index="${index}">×</button></td>
             </tr>
         `;
         tbody.append(row);
     });
 
-    const netTotal = subtotal - totalDiscount + totalTax;
+    const netTotal = roundMoney(subtotal - totalDiscount + totalTax);
 
-    $('#subtotalDisplay').text('Rs. ' + subtotal.toFixed(2));
-    $('#discountDisplay').text('Rs. ' + totalDiscount.toFixed(2));
-    $('#discountAmount').val(totalDiscount.toFixed(2));
-    $('#taxDisplay').text('Rs. ' + totalTax.toFixed(2));
+    $('#subtotalDisplay').text('Rs. ' + roundMoney(subtotal).toFixed(2));
+    $('#discountDisplay').text('Rs. ' + roundMoney(totalDiscount).toFixed(2));
+    $('#discountAmount').val(roundMoney(totalDiscount).toFixed(2));
+    $('#taxDisplay').text('Rs. ' + roundMoney(totalTax).toFixed(2));
     $('#totalDisplay').text('Rs. ' + netTotal.toFixed(2));
     refreshChangeAmount();
     updateRemainingQtyDisplay();
