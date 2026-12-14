@@ -213,8 +213,8 @@
         <div>
             <h2 class="h5 mb-1">Refresh existing project from master</h2>
             <p class="small text-muted mb-0">
-                Push the latest design and code from this master into one child project.
-                The child’s database, <code>.env</code>, and uploaded files stay unchanged.
+                Push the latest <strong>design and code only</strong> from this master into one child project.
+                The child’s MySQL database, <code>.env</code> (DB settings), and uploaded files are never changed.
             </p>
         </div>
     </div>
@@ -222,7 +222,7 @@
     <div class="alert alert-warning py-2 small mb-3">
         Reserved / master sites (for example <code>posmaster</code>) cannot be selected.
         Incomplete empty shells are not refreshable — finish Create New Project first.
-        Schema migrations are not run by this action.
+        This action does <strong>not</strong> import schema, migrate, seed, or overwrite database data.
     </div>
 
     @if(empty($refreshTargets))
@@ -249,8 +249,8 @@
                     <div class="form-check">
                         <input class="form-check-input" type="checkbox" value="1" id="confirm_refresh" name="confirm_refresh" required>
                         <label class="form-check-label" for="confirm_refresh">
-                            I understand this overwrites <strong>code and design</strong> on the selected project only,
-                            and will <strong>not</strong> change its database or settings.
+                            I understand this overwrites <strong>code and design only</strong> on the selected project,
+                            and will <strong>not</strong> change its MySQL database, <code>.env</code>, or uploads.
                         </label>
                     </div>
                 </div>

@@ -272,7 +272,8 @@ class NewClientSetupService
 
     /**
      * Push current master design/code onto an existing child Hostinger POS site.
-     * Preserves the child's .env, database, and storage/app uploads. Does not migrate or re-seed.
+     * Design/code only: never imports schema, migrates, seeds, or changes MySQL data.
+     * Child .env (DB settings) and storage/app uploads are always preserved.
      *
      * @return array{domain:string,url:string,folder:string,provider:string,steps:list<string>,notes:list<string>}
      */
@@ -321,9 +322,24 @@ class NewClientSetupService
             );
         }
 
+        $envPath = $domainRoot . '/.env';
+        $envSnapshot = $ssh->readFile($envPath);
+        if ($envSnapshot === null || trim($envSnapshot) === '') {
+            throw new RuntimeException(
+                "Child .env is missing at {$envPath}. Refusing design refresh so the database settings cannot be lost."
+            );
+        }
+        $dbNameBefore = $this->readEnvKey($envSnapshot, 'DB_DATABASE');
+        $dbUserBefore = $this->readEnvKey($envSnapshot, 'DB_USERNAME');
+        $dbHostBefore = $this->readEnvKey($envSnapshot, 'DB_HOST');
+
         $steps = [];
-        $steps[] = "Refreshing code/design on {$fullDomain} from master…";
-        $steps[] = 'Preserving child .env, database, and storage/app uploads.';
+        $steps[] = "Refreshing design/code only on {$fullDomain} from master…";
+        $steps[] = 'Database will not be imported, migrated, seeded, or overwritten.';
+        $steps[] = 'Preserving child .env (DB settings) and storage/app uploads.';
+        if ($dbNameBefore !== '') {
+            $steps[] = "Locked child database: {$dbNameBefore}";
+        }
 
         @ignore_user_abort(true);
         @ini_set('max_execution_time', '0');
@@ -341,6 +357,23 @@ class NewClientSetupService
         );
         $steps[] = 'Application files updated from master.';
 
+        // Force-restore child .env after deploy so master credentials can never stick.
+        $ssh->uploadString($envPath, $envSnapshot);
+        $envAfter = $ssh->readFile($envPath) ?? '';
+        $dbNameAfter = $this->readEnvKey($envAfter, 'DB_DATABASE');
+        $dbUserAfter = $this->readEnvKey($envAfter, 'DB_USERNAME');
+        $dbHostAfter = $this->readEnvKey($envAfter, 'DB_HOST');
+        if ($dbNameAfter !== $dbNameBefore || $dbUserAfter !== $dbUserBefore || $dbHostAfter !== $dbHostBefore) {
+            // Last-chance restore, then abort so the operator knows something went wrong.
+            $ssh->uploadString($envPath, $envSnapshot);
+            throw new RuntimeException(
+                'Design refresh refused to keep a changed database setting. '
+                . "Before: {$dbHostBefore}/{$dbNameBefore} as {$dbUserBefore}. "
+                . "After: {$dbHostAfter}/{$dbNameAfter} as {$dbUserAfter}."
+            );
+        }
+        $steps[] = 'Child .env restored and verified (database settings unchanged).';
+
         $ssh->ensureDirs([
             $domainRoot . '/storage/framework/cache',
             $domainRoot . '/storage/framework/sessions',
@@ -350,17 +383,8 @@ class NewClientSetupService
             $domainRoot . '/storage/app/public',
         ]);
 
-        if (!$ssh->isLocalMode()) {
-            $post = 'cd ' . $this->bashQuote($domainRoot)
-                . ' && php artisan config:clear >/dev/null 2>&1 || true'
-                . ' && php artisan route:clear >/dev/null 2>&1 || true'
-                . ' && php artisan view:clear >/dev/null 2>&1 || true'
-                . ' && php artisan cache:clear >/dev/null 2>&1 || true';
-            $ssh->run('bash -lc ' . $this->bashQuote($post), 180);
-            $steps[] = 'Laravel caches cleared on child site.';
-        } else {
-            $steps[] = 'Storage directories verified (cache clear skipped in local Hostinger mode).';
-        }
+        $this->clearChildLaravelCaches($ssh, $domainRoot);
+        $steps[] = 'Laravel caches cleared on child site.';
 
         return [
             'domain' => $fullDomain,
@@ -369,9 +393,10 @@ class NewClientSetupService
             'provider' => 'hostinger',
             'steps' => $steps,
             'notes' => [
-                'Child .env and MySQL database were not modified.',
+                'Design/code only — MySQL database was not modified.',
+                'Child .env database settings were locked and restored.',
                 'Uploaded files under storage/app were preserved.',
-                'No schema migrate or data re-seed was run.',
+                'No schema import, migrate, or data re-seed was run.',
             ],
         ];
     }
@@ -670,39 +695,54 @@ class NewClientSetupService
         $ssh->uploadString($domainRoot . '/.env', $envContent);
         $steps[] = '.env written.';
 
-        // 5) Schema + seed into NEW database only (prefer external MySQL host from this machine)
+        // 5) Schema + seed into NEW database only (never wipe an existing populated DB)
         $externalHost = (string) ($cfg['db_host_external'] ?? 'srv547.hstgr.io');
         $externalPort = (int) ($cfg['db_port'] ?? 3306);
         // From Hostinger itself, localhost MySQL is preferred
         if ($ssh->isLocalMode()) {
             $externalHost = '127.0.0.1';
         }
-        $steps[] = 'Importing blank schema into new database…';
-        $schemaSql = $this->buildBlankSchemaSql();
-        $this->importSqlIntoHostingerDatabase(
+
+        $dbAlreadyPopulated = !$createdDatabaseThisRun && $this->hostingerDatabaseHasTables(
             $ssh,
             $fullDbName,
             $fullDbUser,
             $dbPassword,
-            $schemaSql,
             $externalHost,
             $externalPort
         );
-        $steps[] = 'Blank schema imported.';
 
-        $steps[] = 'Seeding blank starter data…';
-        $this->seedBlankDatabaseViaHostinger(
-            $fullDbName,
-            $fullDbUser,
-            $dbPassword,
-            $projectName,
-            $adminUser,
-            $adminPassword,
-            $externalHost,
-            $externalPort,
-            $ssh
-        );
-        $steps[] = 'Blank starter data ready.';
+        if ($dbAlreadyPopulated) {
+            $steps[] = "Existing database {$fullDbName} already has tables — skipping schema import and seed (data preserved).";
+            $steps[] = 'Use Refresh Project for design/code-only updates on this child.';
+        } else {
+            $steps[] = 'Importing blank schema into new database…';
+            $schemaSql = $this->buildBlankSchemaSql();
+            $this->importSqlIntoHostingerDatabase(
+                $ssh,
+                $fullDbName,
+                $fullDbUser,
+                $dbPassword,
+                $schemaSql,
+                $externalHost,
+                $externalPort
+            );
+            $steps[] = 'Blank schema imported.';
+
+            $steps[] = 'Seeding blank starter data…';
+            $this->seedBlankDatabaseViaHostinger(
+                $fullDbName,
+                $fullDbUser,
+                $dbPassword,
+                $projectName,
+                $adminUser,
+                $adminPassword,
+                $externalHost,
+                $externalPort,
+                $ssh
+            );
+            $steps[] = 'Blank starter data ready.';
+        }
 
         // 6) Laravel post-install
         $steps[] = 'Preparing storage directories…';
@@ -912,7 +952,8 @@ class NewClientSetupService
     /**
      * Package the local master tree and extract it on Hostinger over SCP/SSH.
      * Avoids remote git clone and composer install (the usual New Setup bottleneck).
-     * When $preserveClientData is true, restore the child's .env and storage/app after extract.
+     * When $preserveClientData is true (design refresh): overlay code only — never wipe
+     * child .env / storage/app, and never touch MySQL.
      */
     protected function hostingerDeployCodeViaArchive(
         HostingerSshClient $ssh,
@@ -941,11 +982,12 @@ class NewClientSetupService
             '.idea',
             '.vscode',
             '.env',
+            './.env',
             'storage/logs',
             'storage/framework/cache',
             'storage/framework/sessions',
             'storage/framework/views',
-            'bootstrap/cache/*.php',
+            'bootstrap/cache',
         ];
         if ($preserveClientData) {
             $excludes[] = 'storage/app';
@@ -963,45 +1005,63 @@ class NewClientSetupService
             $ssh->uploadFile($localTar, $remoteTar, 600);
 
             if ($preserveClientData) {
+                // Design refresh: stage + rsync overlay. Never delete .env or storage/app.
                 $script = <<<'BASH'
 set -euo pipefail
 DOMAIN_ROOT=__DOMAIN_ROOT__
 REMOTE_TAR=__REMOTE_TAR__
 STAMP=__STAMP__
 ENV_BAK="/tmp/posmaster_refresh_env_${STAMP}"
-APP_BAK="/tmp/posmaster_refresh_app_${STAMP}"
+STAGING="/tmp/posmaster_refresh_stage_${STAMP}"
 
 mkdir -p "$DOMAIN_ROOT"
 cd "$DOMAIN_ROOT"
 
-if [ -f .env ]; then
-  cp -a .env "$ENV_BAK"
+if [ ! -f .env ]; then
+  echo "MISSING_CHILD_ENV"
+  exit 1
 fi
-if [ -d storage/app ]; then
-  rm -rf "$APP_BAK"
-  cp -a storage/app "$APP_BAK"
-fi
+cp -a .env "$ENV_BAK"
 
-if [ -d public_html ] && [ ! -L public_html ]; then
-  rm -rf _panel_public_html_bak
-  mv public_html _panel_public_html_bak || true
-fi
-
-# Clear previous app files but keep panel backups
-find . -mindepth 1 -maxdepth 1 ! -name '_panel_public_html_bak' -exec rm -rf {} +
-
-tar -xzf "$REMOTE_TAR" -C "$DOMAIN_ROOT"
+rm -rf "$STAGING"
+mkdir -p "$STAGING"
+tar -xzf "$REMOTE_TAR" -C "$STAGING"
 rm -f "$REMOTE_TAR"
 
-if [ -f "$ENV_BAK" ]; then
-  cp -a "$ENV_BAK" .env
-  rm -f "$ENV_BAK"
+# Never allow a master .env (or cached config) to land on the child.
+rm -f "$STAGING/.env" "$STAGING/.env.*" || true
+rm -rf "$STAGING/bootstrap/cache"
+mkdir -p "$STAGING/bootstrap/cache"
+rm -rf "$STAGING/storage/app" || true
+
+if command -v rsync >/dev/null 2>&1; then
+  rsync -a --delete \
+    --exclude '.env' \
+    --exclude '.env.*' \
+    --exclude 'storage/app' \
+    --exclude 'storage/app/***' \
+    --exclude 'public_html' \
+    --exclude 'public_html/***' \
+    --exclude '_panel_public_html_bak' \
+    --exclude '_panel_public_html_bak/***' \
+    "$STAGING"/ "$DOMAIN_ROOT"/
+else
+  # Fallback without rsync: replace code dirs only; keep .env + storage/app.
+  for item in app bootstrap config css database img public resources routes scripts vendor \
+      artisan composer.json composer.lock package.json vite.config.js phpunit.xml \
+      .editorconfig .gitignore .user.ini web.config favicon.ico
+  do
+    if [ -e "$STAGING/$item" ] || [ -L "$STAGING/$item" ]; then
+      rm -rf "$DOMAIN_ROOT/$item"
+      cp -a "$STAGING/$item" "$DOMAIN_ROOT/$item"
+    fi
+  done
 fi
-if [ -d "$APP_BAK" ]; then
-  rm -rf storage/app
-  mkdir -p storage
-  mv "$APP_BAK" storage/app
-fi
+
+# Force original child .env back (DB settings must not change).
+cp -a "$ENV_BAK" "$DOMAIN_ROOT/.env"
+rm -f "$ENV_BAK"
+rm -rf "$STAGING"
 
 mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs storage/app/public bootstrap/cache
 chmod -R ug+rwx storage bootstrap/cache || true
@@ -1036,6 +1096,7 @@ find . -mindepth 1 -maxdepth 1 ! -name '_panel_public_html_bak' -exec rm -rf {} 
 
 tar -xzf "$REMOTE_TAR" -C "$DOMAIN_ROOT"
 rm -f "$REMOTE_TAR"
+rm -f .env || true
 
 mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs storage/app/public bootstrap/cache
 chmod -R ug+rwx storage bootstrap/cache || true
@@ -1061,6 +1122,9 @@ BASH;
             $remoteScript = '/tmp/posmaster_extract_' . $stamp . '.sh';
             $ssh->uploadString($remoteScript, $script);
             $out = $ssh->run('bash ' . escapeshellarg($remoteScript) . '; rm -f ' . escapeshellarg($remoteScript), 300);
+            if (str_contains($out, 'MISSING_CHILD_ENV')) {
+                throw new RuntimeException('Child .env missing — design refresh aborted to protect database settings.');
+            }
             if (!str_contains($out, 'DEPLOY_OK')) {
                 throw new RuntimeException('Hostinger archive deploy did not complete cleanly: ' . trim($out));
             }
@@ -1342,6 +1406,108 @@ BASH;
             if (is_file($path)) {
                 @unlink($path);
             }
+        }
+    }
+
+    /**
+     * Clear compiled/config caches on a child site after design refresh.
+     * Avoids a stale config.php from master pointing the child at the wrong database.
+     */
+    protected function clearChildLaravelCaches(HostingerSshClient $ssh, string $domainRoot): void
+    {
+        if ($ssh->isLocalMode()) {
+            $cacheDir = $domainRoot . '/bootstrap/cache';
+            if (is_dir($cacheDir)) {
+                foreach (scandir($cacheDir) ?: [] as $item) {
+                    if ($item === '.' || $item === '..' || $item === '.gitignore') {
+                        continue;
+                    }
+                    // Keep package discovery manifests; drop cached config/routes/services dumps that embed env.
+                    if (in_array($item, ['packages.php', 'services.php'], true)) {
+                        continue;
+                    }
+                    $path = $cacheDir . '/' . $item;
+                    if (is_file($path)) {
+                        @unlink($path);
+                    }
+                }
+            }
+            foreach ([
+                '/storage/framework/views',
+                '/storage/framework/cache/data',
+                '/storage/framework/cache',
+            ] as $rel) {
+                $dir = $domainRoot . $rel;
+                if (!is_dir($dir)) {
+                    continue;
+                }
+                foreach (scandir($dir) ?: [] as $item) {
+                    if ($item === '.' || $item === '..' || $item === '.gitignore') {
+                        continue;
+                    }
+                    $path = $dir . '/' . $item;
+                    if (is_file($path)) {
+                        @unlink($path);
+                    }
+                }
+            }
+
+            return;
+        }
+
+        $post = 'cd ' . $this->bashQuote($domainRoot)
+            . ' && rm -f bootstrap/cache/config.php bootstrap/cache/routes-v7.php bootstrap/cache/events.php >/dev/null 2>&1 || true'
+            . ' && php artisan config:clear >/dev/null 2>&1 || true'
+            . ' && php artisan route:clear >/dev/null 2>&1 || true'
+            . ' && php artisan view:clear >/dev/null 2>&1 || true'
+            . ' && php artisan cache:clear >/dev/null 2>&1 || true';
+        $ssh->run('bash -lc ' . $this->bashQuote($post), 180);
+    }
+
+    protected function readEnvKey(string $envContents, string $key): string
+    {
+        $pattern = '/^\s*' . preg_quote($key, '/') . '\s*=\s*(.*)$/m';
+        if (!preg_match($pattern, $envContents, $m)) {
+            return '';
+        }
+        $value = trim($m[1]);
+        if (
+            (str_starts_with($value, '"') && str_ends_with($value, '"'))
+            || (str_starts_with($value, "'") && str_ends_with($value, "'"))
+        ) {
+            $value = substr($value, 1, -1);
+        }
+
+        return trim($value);
+    }
+
+    /**
+     * True when the Hostinger MySQL database already has user tables (not empty/new).
+     * If the probe fails, returns true so Create will not wipe an unknown database.
+     */
+    protected function hostingerDatabaseHasTables(
+        HostingerSshClient $ssh,
+        string $dbName,
+        string $dbUser,
+        string $dbPassword,
+        string $host,
+        int $port
+    ): bool {
+        try {
+            $probeHost = $ssh->isLocalMode() ? '127.0.0.1' : $host;
+            $probePort = $ssh->isLocalMode() ? 3306 : $port;
+            $dsn = "mysql:host={$probeHost};port={$probePort};dbname={$dbName};charset=utf8mb4";
+            $pdo = new \PDO($dsn, $dbUser, $dbPassword, [
+                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                \PDO::ATTR_TIMEOUT => 15,
+            ]);
+            $count = (int) $pdo->query(
+                'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = ' . $pdo->quote($dbName)
+            )->fetchColumn();
+
+            return $count > 0;
+        } catch (Throwable $e) {
+            return true;
         }
     }
 

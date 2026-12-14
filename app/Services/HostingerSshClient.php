@@ -196,6 +196,31 @@ class HostingerSshClient
     }
 
     /**
+     * Read a remote (or local-mode) text file. Returns null when missing.
+     */
+    public function readFile(string $path): ?string
+    {
+        if ($this->localMode) {
+            if (!is_file($path)) {
+                return null;
+            }
+            $contents = @file_get_contents($path);
+
+            return $contents === false ? null : $contents;
+        }
+
+        if (!$this->fileExists($path)) {
+            return null;
+        }
+
+        try {
+            return $this->run('cat ' . escapeshellarg($path), 60);
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
      * Recursively delete a path (files/dirs). Used to clear public_html before git deploy.
      */
     public function deletePath(string $path): void
