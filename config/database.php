@@ -67,6 +67,7 @@ return [
          * Immutable catalog connection (.env). Configuration profiles are always
          * read/written here. The default "mysql" connection is overwritten at boot
          * with the active profile's database credentials for app + reporting work.
+         * When ConnectionMode is offline, both system and mysql are forced to local.
          */
         'system' => [
             'driver' => 'mysql',
@@ -77,6 +78,30 @@ return [
             'username' => env('DB_USERNAME', 'forge'),
             'password' => env('DB_PASSWORD', ''),
             'unix_socket' => env('DB_SOCKET', ''),
+            'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_unicode_ci',
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'strict' => true,
+            'engine' => null,
+            'options' => extension_loaded('pdo_mysql') ? array_filter([
+                PDO::MYSQL_ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+            ]) : [],
+        ],
+
+        /*
+         * Local XAMPP / offline MySQL copy. Used when ConnectionMode is offline
+         * and as the Pull target / Push source for sync_outboxes.
+         */
+        'local' => [
+            'driver' => 'mysql',
+            'url' => env('LOCAL_DATABASE_URL'),
+            'host' => env('LOCAL_DB_HOST', '127.0.0.1'),
+            'port' => env('LOCAL_DB_PORT', '3306'),
+            'database' => env('LOCAL_DB_DATABASE', 'posmaster_local'),
+            'username' => env('LOCAL_DB_USERNAME', 'root'),
+            'password' => env('LOCAL_DB_PASSWORD', ''),
+            'unix_socket' => env('LOCAL_DB_SOCKET', ''),
             'charset' => 'utf8mb4',
             'collation' => 'utf8mb4_unicode_ci',
             'prefix' => '',

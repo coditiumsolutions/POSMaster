@@ -35,6 +35,11 @@
                 <span>{{ $topNavbarTitle }}</span>
             </a>
             <div class="pos-user">
+                <a href="{{ route('connection-mode.index') }}"
+                   class="btn btn-outline-light btn-sm"
+                   title="Open Online / Offline connection mode">
+                    Connection-Mode
+                </a>
                 <div class="pos-session-meta" title="Signed-in user session">
                     <span class="pos-session-item"><span class="pos-session-label">User</span> {{ $user->user_name ?? $user->full_name ?? '—' }}</span>
                     <span class="pos-session-item"><span class="pos-session-label">Terminal</span> {{ $user->terminal_name ?? '—' }}</span>

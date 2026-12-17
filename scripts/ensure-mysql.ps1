@@ -58,5 +58,19 @@ for ($i = 0; $i -lt 20; $i++) {
     }
 }
 
+# Fallback: official XAMPP starter (more reliable on some Windows setups)
+$mysqlStart = 'C:\xampp\mysql_start.bat'
+if (Test-Path $mysqlStart) {
+    Write-Log 'mysqld standalone did not open 3306; trying mysql_start.bat...'
+    Start-Process -FilePath $mysqlStart -WindowStyle Minimized
+    for ($i = 0; $i -lt 30; $i++) {
+        Start-Sleep -Milliseconds 500
+        if (Test-MysqlPort) {
+            Write-Log 'MySQL started via mysql_start.bat.'
+            exit 0
+        }
+    }
+}
+
 Write-Log 'ERROR: MySQL did not become ready on port 3306.'
 exit 1

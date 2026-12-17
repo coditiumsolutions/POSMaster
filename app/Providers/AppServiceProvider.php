@@ -2,7 +2,26 @@
 
 namespace App\Providers;
 
+use App\Models\Customer;
+use App\Models\CustomerPayment;
+use App\Models\Expense;
+use App\Models\ExpenseCategory;
+use App\Models\Inventory;
+use App\Models\Product;
+use App\Models\ProductCategory;
+use App\Models\ProductUnit;
+use App\Models\PurchaseInvoice;
+use App\Models\PurchaseInvoiceDetail;
+use App\Models\SalesInvoice;
+use App\Models\SalesInvoiceDetail;
+use App\Models\StockAdjustment;
+use App\Models\StockAdjustmentDetail;
+use App\Models\Vendor;
+use App\Models\VendorPayment;
+use App\Models\Warehouse;
+use App\Services\SyncOutboxRecorder;
 use App\Support\ActiveDatabase;
+use App\Support\ConnectionMode;
 use Carbon\Carbon;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
@@ -30,8 +49,32 @@ class AppServiceProvider extends ServiceProvider
         // HTTP requests apply the profile once in UseActiveConfigurationDatabase.
         // Doing it again here doubles remote MySQL round-trips and makes every page crawl.
         if ($this->app->runningInConsole()) {
-            ActiveDatabase::applyFromActiveProfile();
+            if (ConnectionMode::isOffline()) {
+                ConnectionMode::applyLocalConnections();
+            } else {
+                ActiveDatabase::applyFromActiveProfile();
+            }
         }
+
+        SyncOutboxRecorder::register([
+            ProductCategory::class,
+            ExpenseCategory::class,
+            ProductUnit::class,
+            Product::class,
+            Customer::class,
+            Vendor::class,
+            Warehouse::class,
+            Inventory::class,
+            SalesInvoice::class,
+            SalesInvoiceDetail::class,
+            PurchaseInvoice::class,
+            PurchaseInvoiceDetail::class,
+            CustomerPayment::class,
+            VendorPayment::class,
+            Expense::class,
+            StockAdjustment::class,
+            StockAdjustmentDetail::class,
+        ]);
 
         // Business day closes on Pakistan Standard Time (UTC+5).
         $tz = config('app.timezone', 'Asia/Karachi') ?: 'Asia/Karachi';

@@ -33,6 +33,7 @@ use App\Http\Controllers\ModulesController;
 use App\Http\Controllers\SetupController;
 use App\Http\Controllers\SystemSetupController;
 use App\Http\Controllers\NewSetupController;
+use App\Http\Controllers\ConnectionModeController;
 use Illuminate\Support\Facades\Route;
 
 // Authentication Routes
@@ -52,6 +53,16 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/nav/select/{key}', [NavController::class, 'select'])->name('nav.select');
     Route::get('/nav/clear', [NavController::class, 'clear'])->name('nav.clear');
     Route::get('/modules', [ModulesController::class, 'index'])->name('modules.index');
+
+    // Online / Offline connection mode + sync
+    Route::prefix('connection-mode')->name('connection-mode.')->group(function () {
+        Route::get('/', [ConnectionModeController::class, 'index'])->name('index');
+        Route::post('/switch', [ConnectionModeController::class, 'switch'])->name('switch');
+        Route::post('/pull', [ConnectionModeController::class, 'pull'])->name('pull');
+        Route::post('/push', [ConnectionModeController::class, 'push'])->name('push');
+        Route::get('/offline-site-package', [ConnectionModeController::class, 'downloadOfflineSitePackage'])
+            ->name('offline-site-package');
+    });
 
     // Setup: Software role only
     Route::middleware(['role.software'])->group(function () {

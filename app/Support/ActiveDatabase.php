@@ -24,9 +24,16 @@ class ActiveDatabase
      *
      * Profile metadata is always read from the immutable "system" connection
      * (env/.env credentials), so switching tenants cannot break config lookup.
+     * When ConnectionMode is offline, profile switching is skipped (local DB wins).
      */
     public static function applyFromActiveProfile(): bool
     {
+        if (ConnectionMode::isOffline()) {
+            ConnectionMode::applyLocalConnections();
+
+            return true;
+        }
+
         return self::applyFromProjectName(null);
     }
 
@@ -36,6 +43,12 @@ class ActiveDatabase
      */
     public static function applyFromProjectName(?string $projectName): bool
     {
+        if (ConnectionMode::isOffline()) {
+            ConnectionMode::applyLocalConnections();
+
+            return true;
+        }
+
         $projectName = trim((string) $projectName);
         $cacheKey = 'pos.active_db_profile.' . md5(mb_strtolower($projectName !== '' ? $projectName : '__default__'));
 
