@@ -1,4 +1,4 @@
-# POSMaster Offline Installer (Windows + XAMPP)
+﻿# POSMaster Offline Installer (Windows + XAMPP)
 # Copies this project to a local folder, configures Online/Offline DB settings,
 # starts XAMPP MySQL, and launches php artisan serve.
 #
@@ -103,6 +103,23 @@ function Find-PhpExe {
     return $null
 }
 
+function Get-NativePath([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $Path }
+    # Resolve-Path on UNC often returns "Microsoft.PowerShell.Core\FileSystem::\\server\share"
+    # which robocopy/cmd cannot use. Strip the provider prefix.
+    $Path = $Path -replace '^Microsoft\.PowerShell\.Core\\FileSystem::', ''
+    try {
+        $resolved = Resolve-Path -LiteralPath $Path -ErrorAction Stop
+        $Path = $resolved.ProviderPath
+        if ([string]::IsNullOrWhiteSpace($Path)) {
+            $Path = $resolved.Path -replace '^Microsoft\.PowerShell\.Core\\FileSystem::', ''
+        }
+    } catch {
+        # keep cleaned path
+    }
+    return $Path
+}
+
 function Ensure-Mysql {
     $ensure = Join-Path $PSScriptRoot 'ensure-mysql.ps1'
     if (Test-Path $ensure) {
@@ -135,7 +152,8 @@ function Ensure-Mysql {
 if ([string]::IsNullOrWhiteSpace($SourceDir)) {
     $SourceDir = Split-Path -Parent $PSScriptRoot
 }
-$SourceDir = (Resolve-Path $SourceDir).Path
+$SourceDir = Get-NativePath $SourceDir
+$PSScriptRootNative = Get-NativePath $PSScriptRoot
 
 # Optional per-site package (downloaded while logged into qasimmart / other shop)
 $siteJsonPath = Join-Path $SourceDir 'site.json'
@@ -144,9 +162,9 @@ $siteInfo = $null
 $siteKey = 'site'
 $localDbName = 'posmaster_local'
 
-if (Test-Path $siteJsonPath) {
+if (Test-Path -LiteralPath $siteJsonPath) {
     try {
-        $siteInfo = Get-Content $siteJsonPath -Raw | ConvertFrom-Json
+        $siteInfo = Get-Content -LiteralPath $siteJsonPath -Raw | ConvertFrom-Json
         if ($siteInfo.site_key) { $siteKey = [string]$siteInfo.site_key }
         if ($siteInfo.local_db_database) { $localDbName = [string]$siteInfo.local_db_database }
         Write-Ok "Site package found: $siteKey ($($siteInfo.online_url))"
@@ -164,6 +182,7 @@ if ([string]::IsNullOrWhiteSpace($TargetDir)) {
     if ([string]::IsNullOrWhiteSpace($safeKey)) { $safeKey = 'site' }
     $TargetDir = Join-Path $env:USERPROFILE ("POSMaster-Offline-" + $safeKey)
 }
+$TargetDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TargetDir)
 
 Write-Host ''
 Write-Host 'POSMaster Offline Installer' -ForegroundColor White
@@ -172,7 +191,11 @@ Write-Host ('Source : ' + $SourceDir)
 Write-Host ('Target : ' + $TargetDir)
 Write-Host ('Port   : ' + $Port)
 
-if (-not (Test-Path (Join-Path $SourceDir 'artisan'))) {
+if ($SourceDir -like '\\*') {
+    Write-Warn 'Source is a network (UNC) path. Prefer copying the setup folder to Desktop first.'
+}
+
+if (-not (Test-Path -LiteralPath (Join-Path $SourceDir 'artisan'))) {
     throw "Source does not look like POSMaster (artisan missing): $SourceDir"
 }
 
@@ -184,7 +207,7 @@ Write-Ok "PHP: $php"
 
 # ---------- Copy project ----------
 Write-Step "Copying project to $TargetDir"
-if ((Test-Path $TargetDir) -and -not $Force) {
+if ((Test-Path -LiteralPath $TargetDir) -and -not $Force) {
     $answer = Read-Host "Target already exists. Overwrite files? (y/N)"
     if ($answer -notmatch '^(y|yes)$') {
         Write-Warn 'Copy skipped (existing target kept).'
@@ -201,19 +224,54 @@ $excludeDirs = @(
 
 New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 
+# If source is UNC, stage to a local temp folder first so robocopy/cmd stay reliable.
+$copySource = $SourceDir
+$stageDir = $null
+if ($SourceDir -like '\\*') {
+    Write-Step 'Network source detected — copying to a local temp folder first'
+    $stageDir = Join-Path $env:TEMP ('POSMaster-Offline-Stage-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+    $copySource = $stageDir
+}
+
 $robolog = Join-Path $env:TEMP 'posmaster-offline-robocopy.log'
 $xd = @()
 foreach ($d in $excludeDirs) { $xd += $d }
 
-# /E copy subdirs, /XD exclude dirs, /NFL /NDL quieter, /XO newer only unless Force
-$roboArgs = @($SourceDir, $TargetDir, '/E', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/XD') + $xd
-if (-not $Force) { $roboArgs += '/XO' }
+function Invoke-PosRobocopy([string]$From, [string]$To, [switch]$OverwriteAll) {
+    $args = @($From, $To, '/E', '/R:2', '/W:2', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/XD') + $script:xd
+    if (-not $OverwriteAll) { $args += '/XO' }
+    & robocopy @args | Out-Null
+    return [int]$LASTEXITCODE
+}
 
-& robocopy @roboArgs | Out-Null
-$rc = $LASTEXITCODE
+$rc = 0
+if ($null -ne $stageDir) {
+    $rc = Invoke-PosRobocopy -From $SourceDir -To $stageDir -OverwriteAll
+    if ($rc -ge 8) {
+        # Fallback: PowerShell copy when robocopy rejects UNC
+        Write-Warn "Robocopy stage exit $rc — falling back to PowerShell copy from network share"
+        try {
+            Copy-Item -LiteralPath (Join-Path $SourceDir '*') -Destination $stageDir -Recurse -Force -ErrorAction Stop
+            $rc = 1
+        } catch {
+            throw "Could not copy from network path [$SourceDir]. Copy the setup folder to Desktop and run Install-Offline.bat locally. Details: $($_.Exception.Message)"
+        }
+    }
+}
+
+$rc = Invoke-PosRobocopy -From $copySource -To $TargetDir -OverwriteAll:([bool]$Force)
 # robocopy 0-7 = success-ish
 if ($rc -ge 8) {
-    throw "Robocopy failed with exit code $rc (see $robolog)"
+    throw @"
+Robocopy failed with exit code $rc
+Source: $copySource
+Target: $TargetDir
+Tip: copy POSMaster-Offline-Setup to the local Desktop (not a network share), then run Install-Offline.bat again.
+"@
+}
+if ($null -ne $stageDir -and (Test-Path -LiteralPath $stageDir)) {
+    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 Write-Ok 'Files copied'
 

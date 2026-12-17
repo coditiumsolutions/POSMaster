@@ -17,5 +17,8 @@ class VerifyCsrfToken extends Middleware
         // Login POST can 419 when the browser keeps a stale session cookie
         // (localhost vs 127.0.0.1, cached tab, expired file session).
         'login',
+        // Net-down recovery must work even when the session/CSRF is broken.
+        'connection-mode/force-offline',
+        'connection-mode/force-online',
     ];
 }

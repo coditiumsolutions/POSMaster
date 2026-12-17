@@ -59,6 +59,17 @@
             </button>
         </form>
 
+        @if(!$offline)
+            <div class="mt-3">
+                <a href="{{ route('connection-mode.force-offline') }}" class="btn btn-outline-warning">
+                    Internet down? Force Offline now
+                </a>
+                <div class="small text-muted mt-1">
+                    Use this if Go Offline errors. Needs a previous Pull and XAMPP MySQL running.
+                </div>
+            </div>
+        @endif
+
         @if($busy)
             <div class="mt-2 small text-muted">Sync in progress: {{ $summary['sync_busy'] }} — wait, then try again.</div>
         @endif

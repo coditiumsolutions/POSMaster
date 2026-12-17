@@ -78,6 +78,103 @@ class ConnectionMode
         return (bool) self::state()['local_ready'];
     }
 
+    /**
+     * True when the exception looks like internet / remote MySQL is down
+     * (not a normal SQL validation error).
+     */
+    public static function isConnectivityFailure(\Throwable $e): bool
+    {
+        $haystack = strtolower($e->getMessage() . ' ' . ($e->getPrevious()?->getMessage() ?? ''));
+        $needles = [
+            'connection refused',
+            'connection timed out',
+            'timed out',
+            'sqlstate[hy000] [2002]',
+            'sqlstate[hy000] [2006]',
+            'sqlstate[hy000] [2013]',
+            'mysql server has gone away',
+            'lost connection',
+            'no connection could be made',
+            'getaddrinfo failed',
+            'name or service not known',
+            'temporary failure in name resolution',
+            'network is unreachable',
+            'could not find driver',
+            'server has gone away',
+            'unable to connect',
+            'failed to connect',
+        ];
+
+        foreach ($needles as $needle) {
+            if (str_contains($haystack, $needle)) {
+                return true;
+            }
+        }
+
+        return $e instanceof \PDOException
+            && in_array((string) $e->getCode(), ['2002', '2006', '2013', 'HY000'], true);
+    }
+
+    /**
+     * Switch to Offline using the local Pull copy.
+     * Returns true when local MySQL answers; false when no usable offline DB.
+     */
+    public static function tryGoOffline(): bool
+    {
+        try {
+            self::applyLocalConnections();
+            \Illuminate\Support\Facades\DB::connection('system')->select('SELECT 1 AS ok');
+            self::setMode(self::OFFLINE);
+            if (!self::isLocalReady()) {
+                self::markLocalReady();
+            }
+
+            return true;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
+     * Local offline DB exists and looks usable (users table present).
+     */
+    public static function localCopyUsable(): bool
+    {
+        if (self::isLocalReady()) {
+            try {
+                self::applyLocalConnections();
+                \Illuminate\Support\Facades\DB::connection('system')->select('SELECT 1 AS ok');
+
+                return true;
+            } catch (\Throwable $e) {
+                // Fall through to direct PDO probe.
+            }
+        }
+
+        try {
+            $local = self::localCredentials();
+            $dsn = sprintf(
+                'mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4',
+                $local['host'],
+                $local['port'],
+                $local['database']
+            );
+            $pdo = new \PDO($dsn, $local['username'], $local['password'], [
+                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                \PDO::ATTR_TIMEOUT => 2,
+            ]);
+            $hasUsers = (int) $pdo->query(
+                "SELECT COUNT(*) FROM information_schema.tables
+                 WHERE table_schema = " . $pdo->quote($local['database']) . "
+                   AND table_name = 'users'"
+            )->fetchColumn();
+
+            return $hasUsers > 0;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
     public static function syncBusy(): ?string
     {
         return self::state()['sync_busy'];

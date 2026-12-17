@@ -627,13 +627,69 @@
                     </div>
                     <div class="login-card-header">
                         <p class="subtitle">Sign in to manage your business.</p>
+                        @if(!empty($connectionOffline))
+                            <p class="small text-warning mb-0 mt-2">
+                                Database mode: <strong>Offline</strong>
+                                @if(isset($localDatabase) && $localDatabase !== '')
+                                    ({{ $localDatabase }})
+                                @endif
+                            </p>
+                        @endif
                     </div>
+
+                    @if(session('success'))
+                        <div class="login-alert" role="status" style="background:#ecfdf5;color:#166534;border:1px solid #86efac;">
+                            {{ session('success') }}
+                        </div>
+                    @endif
+                    @if(session('error'))
+                        <div class="login-alert" role="alert">
+                            {{ session('error') }}
+                        </div>
+                    @endif
 
                     @if($errors->any())
                         <div class="login-alert" role="alert">
                             @foreach($errors->all() as $error)
                                 <div>{{ $error }}</div>
                             @endforeach
+                        </div>
+                    @endif
+
+                    @if(!empty($connectionOffline) && (int)($localUserCount ?? 0) === 0)
+                        <div class="login-alert" role="status" style="background:#fffbeb;color:#92400e;border:1px solid #fcd34d;">
+                            Offline database has no users yet. Switch to Online, login, then
+                            <strong>Connection-Mode → Pull from Online</strong>.
+                            <form method="POST" action="{{ route('connection-mode.force-online') }}" class="mt-2 mb-0">
+                                @csrf
+                                <button type="submit" class="btn btn-sm btn-warning">Switch to Online now</button>
+                            </form>
+                        </div>
+                    @elseif(!empty($connectionOffline))
+                        <div class="small text-muted mb-3">
+                            Using Offline DB.
+                            <form method="POST" action="{{ route('connection-mode.force-online') }}" class="d-inline">
+                                @csrf
+                                <button type="submit" class="btn btn-link btn-sm p-0 align-baseline">Switch to Online</button>
+                            </form>
+                            if login fails or you need to Pull fresh data.
+                        </div>
+                    @elseif(!empty($onlineUnreachable) && !empty($canForceOffline))
+                        <div class="login-alert" role="status" style="background:#fffbeb;color:#92400e;border:1px solid #fcd34d;">
+                            Online database looks unreachable (internet may be down).
+                            <a class="btn btn-sm btn-warning mt-2" href="{{ route('connection-mode.force-offline') }}">Switch to Offline now</a>
+                        </div>
+                    @elseif(!empty($canForceOffline))
+                        <div class="small text-muted mb-3">
+                            Internet lost?
+                            <a href="{{ route('connection-mode.force-offline') }}">Switch to Offline</a>
+                            (needs a previous Pull).
+                        </div>
+                    @elseif(!empty($onlineUnreachable))
+                        <div class="login-alert" role="status" style="background:#fef2f2;color:#991b1b;border:1px solid #fecaca;">
+                            Internet/online DB is down, and no Offline Pull exists yet.
+                            When net returns: login Online → Connection-Mode → <strong>Pull from Online</strong> once.
+                            After that, Offline works whenever net drops.
                         </div>
                     @endif
 

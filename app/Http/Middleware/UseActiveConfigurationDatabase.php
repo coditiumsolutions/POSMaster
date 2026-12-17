@@ -14,13 +14,25 @@ class UseActiveConfigurationDatabase
 {
     public function handle(Request $request, Closure $next)
     {
+        // Guest recovery routes: apply the target connection without requiring the other side.
+        if ($request->is('connection-mode/force-online')) {
+            ConnectionMode::applyOnlineBaseConnections();
+
+            return $next($request);
+        }
+        if ($request->is('connection-mode/force-offline')) {
+            ConnectionMode::applyLocalConnections();
+
+            return $next($request);
+        }
+
         // Offline: force system + mysql onto local copy (no Hostinger needed).
         // If local DB is broken/unreachable, auto-recover to Online so the site
         // does not stay on HTTP 500 (common on Hostinger when LOCAL_DB_* is wrong).
         if (ConnectionMode::isOffline()) {
             ConnectionMode::applyLocalConnections();
 
-            if (!$this->localConnectionWorks()) {
+            if (!$this->connectionWorks('system')) {
                 Log::warning('Offline local DB unreachable; forcing Online mode to recover.');
                 ConnectionMode::setMode(ConnectionMode::ONLINE);
                 ConnectionMode::applyOnlineBaseConnections();
@@ -32,6 +44,27 @@ class UseActiveConfigurationDatabase
 
         // Online: restore env base credentials, then apply tenant profile as usual.
         ConnectionMode::applyOnlineBaseConnections();
+
+        // Internet lost while Online: if a Pull already exists, auto-failover to Offline
+        // so the user can keep working without opening Connection-Mode.
+        $online = ConnectionMode::onlineCredentials();
+        if (!$this->hostReachable((string) ($online['host'] ?? ''), (int) ($online['port'] ?? 3306), 1.2)) {
+            if ($this->canFailoverToOffline() && ConnectionMode::tryGoOffline()) {
+                Log::warning('Online DB host unreachable; auto-failing over to offline local copy.');
+                try {
+                    session()->flash(
+                        'success',
+                        'Internet lost — switched to Offline automatically. Keep working; Push when net returns.'
+                    );
+                } catch (\Throwable $e) {
+                    // Session may not be ready yet on some requests.
+                }
+
+                return $next($request);
+            }
+            // Restore online config; login / exception handler can recover.
+            ConnectionMode::applyOnlineBaseConnections();
+        }
 
         $projectName = null;
 
@@ -64,15 +97,56 @@ class UseActiveConfigurationDatabase
         return $next($request);
     }
 
-    private function localConnectionWorks(): bool
+    private function canFailoverToOffline(): bool
     {
+        return ConnectionMode::localCopyUsable();
+    }
+
+    private function hostReachable(string $host, int $port, float $timeoutSeconds = 1.2): bool
+    {
+        if ($host === '' || $port <= 0) {
+            return false;
+        }
+
+        // Local MySQL on this machine — do not treat as "internet lost".
+        if (in_array(strtolower($host), ['127.0.0.1', 'localhost', '::1'], true)) {
+            return true;
+        }
+
+        $errno = 0;
+        $errstr = '';
+        $fp = @fsockopen($host, $port, $errno, $errstr, $timeoutSeconds);
+        if (is_resource($fp)) {
+            fclose($fp);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private function connectionWorks(string $name = 'system', int $timeoutSeconds = 3): bool
+    {
+        $previousSocketTimeout = ini_get('default_socket_timeout');
+        @ini_set('default_socket_timeout', (string) max(1, $timeoutSeconds));
+
         try {
-            DB::connection('system')->getPdo();
-            DB::connection('system')->select('SELECT 1 AS ok');
+            config([
+                "database.connections.{$name}.options" => [
+                    \PDO::ATTR_TIMEOUT => $timeoutSeconds,
+                ],
+            ]);
+            DB::purge($name);
+            DB::connection($name)->getPdo();
+            DB::connection($name)->select('SELECT 1 AS ok');
 
             return true;
         } catch (\Throwable $e) {
             return false;
+        } finally {
+            if ($previousSocketTimeout !== false && $previousSocketTimeout !== null) {
+                @ini_set('default_socket_timeout', (string) $previousSocketTimeout);
+            }
         }
     }
 }

@@ -41,6 +41,13 @@ Route::get('login', [LoginController::class, 'showLoginForm'])->name('login');
 Route::post('login', [LoginController::class, 'login']);
 Route::match(['get', 'post'], 'logout', [LoginController::class, 'logout'])->name('logout');
 
+// Guest recovery: Offline has no users → go Online to Pull; Online down → go Offline if Pull exists
+// GET allowed so a stuck/error page can switch without a working CSRF session.
+Route::match(['get', 'post'], 'connection-mode/force-online', [ConnectionModeController::class, 'forceOnline'])
+    ->name('connection-mode.force-online');
+Route::match(['get', 'post'], 'connection-mode/force-offline', [ConnectionModeController::class, 'forceOffline'])
+    ->name('connection-mode.force-offline');
+
 // Protected Routes
 Route::middleware(['auth'])->group(function () {
     

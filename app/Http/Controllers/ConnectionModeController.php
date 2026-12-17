@@ -51,6 +51,60 @@ class ConnectionModeController extends Controller
         }
     }
 
+    /**
+     * Guest recovery: leave Offline mode so login can use the Online DB
+     * (needed when local DB was never Pulled and has no users).
+     */
+    public function forceOnline(Request $request): RedirectResponse
+    {
+        try {
+            ConnectionMode::setMode(ConnectionMode::ONLINE);
+            ConnectionMode::applyOnlineBaseConnections();
+
+            return redirect()
+                ->route('login')
+                ->with('success', 'Switched to Online. Login with your normal username/password, then open Connection-Mode and Pull from Online.');
+        } catch (Throwable $e) {
+            return redirect()
+                ->route('login')
+                ->with('error', 'Could not switch to Online: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Guest recovery: go Offline when internet/online DB is down.
+     * Requires a previous successful Pull (local_ready).
+     */
+    public function forceOffline(Request $request): RedirectResponse
+    {
+        try {
+            if (!ConnectionMode::localCopyUsable() && !$this->sync->localDatabaseReady()) {
+                return redirect()
+                    ->route('login')
+                    ->with(
+                        'error',
+                        'No offline database copy yet. When internet is available: login Online, open Connection-Mode, Pull from Online once. After that, Offline works even when net is gone.'
+                    );
+            }
+
+            if (!ConnectionMode::tryGoOffline()) {
+                return redirect()
+                    ->route('login')
+                    ->with('error', 'Could not open Offline database. Start XAMPP MySQL, then try again.');
+            }
+
+            $target = auth()->check() ? route('pos.cash') : route('login');
+
+            return redirect()
+                ->to($target)
+                ->with('success', 'Switched to Offline. Keep working locally; Push when internet returns.');
+        } catch (Throwable $e) {
+            return redirect()
+                ->route('login')
+                ->with('error', 'Could not switch to Offline: ' . $e->getMessage());
+        }
+    }
+
     public function switch(Request $request): RedirectResponse
     {
         $mode = strtolower(trim((string) $request->input('mode', '')));
@@ -64,9 +118,8 @@ class ConnectionModeController extends Controller
 
         try {
             if ($mode === ConnectionMode::OFFLINE) {
-                // Require a real PDO login + tables — port-open alone is not enough
-                // (Hostinger opens 127.0.0.1:3306 but LOCAL_DB root/empty usually fails).
-                if (!$this->sync->localDatabaseReady()) {
+                // Never touch Online MySQL here — net may already be down.
+                if (!ConnectionMode::localCopyUsable() && !$this->sync->localDatabaseReady()) {
                     return back()->with(
                         'error',
                         'Offline database is not ready. On this PC: start XAMPP MySQL, set LOCAL_DB_* in .env, '
@@ -75,26 +128,14 @@ class ConnectionModeController extends Controller
                     );
                 }
 
-                if (!ConnectionMode::isLocalReady()) {
-                    ConnectionMode::markLocalReady();
-                }
-
-                // Probe after applying local credentials before locking the mode.
-                ConnectionMode::applyLocalConnections();
-                try {
-                    \Illuminate\Support\Facades\DB::connection('system')->select('SELECT 1 AS ok');
-                } catch (Throwable $e) {
-                    ConnectionMode::applyOnlineBaseConnections();
-
+                if (!ConnectionMode::tryGoOffline()) {
                     return back()->with(
                         'error',
-                        'Could not use LOCAL_DB credentials: ' . $e->getMessage()
+                        'Could not open Offline database. Start XAMPP MySQL, then try again.'
                     );
                 }
 
-                ConnectionMode::setMode(ConnectionMode::OFFLINE);
-
-                return back()->with('success', 'Switched to Offline. Using local database.');
+                return back()->with('success', 'Switched to Offline. Using local database. Push when internet returns.');
             }
 
             // Online
