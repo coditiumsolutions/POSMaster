@@ -12,6 +12,10 @@ class NewClientSetupService
 {
     protected PleskApiClient $plesk;
 
+    protected ?string $refreshListWarning = null;
+
+    protected ?bool $hostingerApiTokenAccepted = null;
+
     public function __construct(?PleskApiClient $plesk = null)
     {
         $this->plesk = $plesk ?: new PleskApiClient(
@@ -78,6 +82,35 @@ class NewClientSetupService
     {
         return $this->provider() === 'hostinger'
             && (string) config('new_setup.hostinger.api_token', '') === '';
+    }
+
+    public function refreshListWarning(): ?string
+    {
+        return $this->refreshListWarning;
+    }
+
+    /**
+     * True when Hostinger accepts the stored API token.
+     */
+    public function hostingerApiTokenAccepted(): bool
+    {
+        if ($this->hostingerApiTokenAccepted !== null) {
+            return $this->hostingerApiTokenAccepted;
+        }
+
+        if ($this->provider() !== 'hostinger' || $this->needsHostingerApiToken()) {
+            return $this->hostingerApiTokenAccepted = false;
+        }
+
+        try {
+            $this->hostingerApi()->listWebsites();
+
+            return $this->hostingerApiTokenAccepted = true;
+        } catch (Throwable $e) {
+            report($e);
+
+            return $this->hostingerApiTokenAccepted = false;
+        }
     }
 
     /**
@@ -174,51 +207,69 @@ class NewClientSetupService
      */
     public function listRefreshableProjects(): array
     {
-        if ($this->provider() !== 'hostinger' || !config('new_setup.enabled') || !$this->isConfigured()) {
+        $this->refreshListWarning = null;
+
+        if ($this->provider() !== 'hostinger' || !config('new_setup.enabled')) {
             return [];
         }
 
         try {
-            $api = $this->hostingerApi();
             $ssh = $this->hostingerSsh();
             $cfg = (array) config('new_setup.hostinger', []);
             $username = (string) ($cfg['username'] ?? '');
             $baseDomain = strtolower((string) config('new_setup.base_domain', 'coditium.com'));
             $reserved = array_map('strtolower', (array) config('new_setup.reserved_subdomains', []));
-            $suffix = '.' . $baseDomain;
 
             if ($username === '') {
                 return [];
             }
 
-            $res = $api->listWebsites();
-            $items = $res['data'] ?? $res;
-            if (!is_array($items)) {
-                return [];
-            }
-
             $candidates = [];
-            foreach ($items as $row) {
-                if (!is_array($row)) {
-                    continue;
-                }
-                $domain = strtolower(trim((string) ($row['domain'] ?? '')));
-                if ($domain === '' || !str_ends_with($domain, $suffix)) {
-                    continue;
-                }
-                $subdomain = substr($domain, 0, -strlen($suffix));
-                if ($subdomain === '' || str_contains($subdomain, '.') || in_array($subdomain, $reserved, true)) {
-                    continue;
-                }
 
-                $candidates[] = [
-                    'subdomain' => $subdomain,
-                    'domain' => $domain,
-                    'url' => 'https://' . $domain,
-                    'root' => '/home/' . $username . '/domains/' . $domain,
-                ];
+            // Live master can see sibling domain folders without calling Hostinger.
+            if ($ssh->isLocalMode()) {
+                foreach ($this->discoverHostingerDomainsFromDisk($username) as $domain) {
+                    $candidate = $this->hostingerChildCandidate($domain, $username, $baseDomain, $reserved);
+                    if ($candidate !== null) {
+                        $candidates[$candidate['domain']] = $candidate;
+                    }
+                }
             }
 
+            try {
+                $api = $this->hostingerApi();
+                $res = $api->listWebsites();
+                $items = $res['data'] ?? $res;
+                if (is_array($items)) {
+                    foreach ($items as $row) {
+                        if (!is_array($row)) {
+                            continue;
+                        }
+                        $domain = strtolower(trim((string) ($row['domain'] ?? '')));
+                        $candidate = $this->hostingerChildCandidate($domain, $username, $baseDomain, $reserved);
+                        if ($candidate !== null) {
+                            $candidates[$candidate['domain']] = $candidate;
+                        }
+                    }
+                }
+                $this->hostingerApiTokenAccepted = true;
+            } catch (Throwable $e) {
+                $this->hostingerApiTokenAccepted = false;
+                report($e);
+                $this->refreshListWarning = 'Hostinger API token was rejected, so New Setup listed child copies from this server instead. '
+                    . 'Paste a new token above before creating another project.';
+
+                if ($candidates === [] && !$ssh->isLocalMode() && $ssh->configured()) {
+                    foreach ($this->discoverHostingerDomainsOverSsh($ssh, $username) as $domain) {
+                        $candidate = $this->hostingerChildCandidate($domain, $username, $baseDomain, $reserved);
+                        if ($candidate !== null) {
+                            $candidates[$candidate['domain']] = $candidate;
+                        }
+                    }
+                }
+            }
+
+            $candidates = array_values($candidates);
             $completeRoots = [];
             if ($ssh->isLocalMode()) {
                 foreach ($candidates as $candidate) {
@@ -265,9 +316,86 @@ class NewClientSetupService
             return $out;
         } catch (Throwable $e) {
             report($e);
+            $this->refreshListWarning = 'Could not list child projects: ' . $e->getMessage();
 
             return [];
         }
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function discoverHostingerDomainsFromDisk(string $username): array
+    {
+        $root = '/home/' . $username . '/domains';
+        if (!is_dir($root)) {
+            return [];
+        }
+
+        $domains = [];
+        foreach (scandir($root) ?: [] as $entry) {
+            if ($entry === '.' || $entry === '..') {
+                continue;
+            }
+            if (is_dir($root . '/' . $entry)) {
+                $domains[] = strtolower($entry);
+            }
+        }
+
+        return $domains;
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function discoverHostingerDomainsOverSsh(HostingerSshClient $ssh, string $username): array
+    {
+        try {
+            $out = $ssh->run('ls -1 ' . escapeshellarg('/home/' . $username . '/domains'), 30);
+        } catch (Throwable $e) {
+            report($e);
+
+            return [];
+        }
+
+        $domains = [];
+        foreach (preg_split('/\R/', $out) ?: [] as $line) {
+            $line = strtolower(trim($line));
+            if ($line !== '') {
+                $domains[] = $line;
+            }
+        }
+
+        return $domains;
+    }
+
+    /**
+     * @param  list<string>  $reserved
+     * @return array{subdomain:string,domain:string,url:string,root:string}|null
+     */
+    protected function hostingerChildCandidate(
+        string $domain,
+        string $username,
+        string $baseDomain,
+        array $reserved
+    ): ?array {
+        $domain = strtolower(trim($domain));
+        $suffix = '.' . $baseDomain;
+        if ($domain === '' || !str_ends_with($domain, $suffix)) {
+            return null;
+        }
+
+        $subdomain = substr($domain, 0, -strlen($suffix));
+        if ($subdomain === '' || str_contains($subdomain, '.') || in_array($subdomain, $reserved, true)) {
+            return null;
+        }
+
+        return [
+            'subdomain' => $subdomain,
+            'domain' => $domain,
+            'url' => 'https://' . $domain,
+            'root' => '/home/' . $username . '/domains/' . $domain,
+        ];
     }
 
     /**
@@ -313,8 +441,19 @@ class NewClientSetupService
         if ($username === '') {
             throw new RuntimeException('Hostinger username missing in config.');
         }
-        if (!$api->websiteExists($fullDomain)) {
-            throw new RuntimeException("Hostinger website not found: {$fullDomain}. Create it with New Setup first.");
+        $siteOnDisk = $ssh->isLocalMode()
+            ? is_dir($domainRoot)
+            : $ssh->directoryExists($domainRoot);
+        if (!$siteOnDisk) {
+            $listed = false;
+            try {
+                $listed = $api->websiteExists($fullDomain);
+            } catch (Throwable $e) {
+                report($e);
+            }
+            if (!$listed) {
+                throw new RuntimeException("Hostinger website not found: {$fullDomain}. Create it with New Setup first.");
+            }
         }
         if (!$this->isCompleteHostingerPosSite($domainRoot, $ssh)) {
             throw new RuntimeException(
@@ -330,15 +469,14 @@ class NewClientSetupService
             );
         }
         $dbNameBefore = $this->readEnvKey($envSnapshot, 'DB_DATABASE');
-        $dbUserBefore = $this->readEnvKey($envSnapshot, 'DB_USERNAME');
-        $dbHostBefore = $this->readEnvKey($envSnapshot, 'DB_HOST');
+        $connectionBefore = $this->childConnectionFingerprint($envSnapshot);
+        $uploadsBefore = $this->childUploadsFingerprint($ssh, $domainRoot);
 
         $steps = [];
-        $steps[] = "Refreshing design/code only on {$fullDomain} from master…";
-        $steps[] = 'Database will not be imported, migrated, seeded, or overwritten.';
-        $steps[] = 'Preserving child .env (DB settings) and storage/app uploads.';
+        $steps[] = "Refreshing code only on {$fullDomain} from master…";
+        $steps[] = 'Database, connection string, and images folder will not be replaced.';
         if ($dbNameBefore !== '') {
-            $steps[] = "Locked child database: {$dbNameBefore}";
+            $steps[] = "Keeping child database: {$dbNameBefore}";
         }
 
         @ignore_user_abort(true);
@@ -355,24 +493,19 @@ class NewClientSetupService
             $gitBranch,
             true
         );
-        $steps[] = 'Application files updated from master.';
+        $steps[] = 'Application code updated from master.';
 
         // Force-restore child .env after deploy so master credentials can never stick.
         $ssh->uploadString($envPath, $envSnapshot);
         $envAfter = $ssh->readFile($envPath) ?? '';
-        $dbNameAfter = $this->readEnvKey($envAfter, 'DB_DATABASE');
-        $dbUserAfter = $this->readEnvKey($envAfter, 'DB_USERNAME');
-        $dbHostAfter = $this->readEnvKey($envAfter, 'DB_HOST');
-        if ($dbNameAfter !== $dbNameBefore || $dbUserAfter !== $dbUserBefore || $dbHostAfter !== $dbHostBefore) {
-            // Last-chance restore, then abort so the operator knows something went wrong.
+        $connectionAfter = $this->childConnectionFingerprint($envAfter);
+        if ($connectionAfter !== $connectionBefore) {
             $ssh->uploadString($envPath, $envSnapshot);
             throw new RuntimeException(
-                'Design refresh refused to keep a changed database setting. '
-                . "Before: {$dbHostBefore}/{$dbNameBefore} as {$dbUserBefore}. "
-                . "After: {$dbHostAfter}/{$dbNameAfter} as {$dbUserAfter}."
+                'Refresh refused because the child database connection string changed. Original .env was restored.'
             );
         }
-        $steps[] = 'Child .env restored and verified (database settings unchanged).';
+        $steps[] = 'Child .env restored and verified (database connection string unchanged).';
 
         // Master file-cache / ActiveDatabase profile cache must never stay on the child —
         // that was causing chicken (etc.) to keep using the posmaster database at runtime.
@@ -392,23 +525,19 @@ class NewClientSetupService
         $this->clearChildLaravelCaches($ssh, $domainRoot);
         $steps[] = 'Laravel caches cleared on child site.';
 
-        // Rewrite configuration_profiles / users.project_name on the CHILD database only
-        // (via PDO using the locked .env). Never leave profiles pointing at posmaster.
-        $locked = $this->lockChildDatabaseProfilesToEnv($envSnapshot, $subdomain);
-        if ($locked['ok']) {
-            $steps[] = 'Child configuration profiles locked to ' . ($locked['database'] ?? 'child database') . '.';
-        } else {
-            $steps[] = 'Profile lock skipped: ' . ($locked['error'] ?? 'unknown');
+        // Final .env assertion after all post-steps. Refresh never writes MySQL.
+        $ssh->uploadString($envPath, $envSnapshot);
+        $finalConnection = $this->childConnectionFingerprint($ssh->readFile($envPath) ?? '');
+        if ($finalConnection !== $connectionBefore) {
+            $ssh->uploadString($envPath, $envSnapshot);
+            throw new RuntimeException('Child database connection string drifted after refresh; original .env was restored.');
         }
 
-        // Final .env assertion after all post-steps.
-        $ssh->uploadString($envPath, $envSnapshot);
-        $finalDb = $this->readEnvKey($ssh->readFile($envPath) ?? '', 'DB_DATABASE');
-        if ($finalDb !== $dbNameBefore) {
-            throw new RuntimeException(
-                "Child database name drifted to [{$finalDb}] after refresh; expected [{$dbNameBefore}]."
-            );
+        $uploadsAfter = $this->childUploadsFingerprint($ssh, $domainRoot);
+        if ($uploadsAfter !== $uploadsBefore) {
+            throw new RuntimeException('Child images folder changed during refresh. Refresh aborted so the previous images can be restored from backup if needed.');
         }
+        $steps[] = 'Child images folder verified unchanged.';
 
         return [
             'domain' => $fullDomain,
@@ -417,11 +546,11 @@ class NewClientSetupService
             'provider' => 'hostinger',
             'steps' => $steps,
             'notes' => [
-                'Design/code only — MySQL business data was not imported or wiped.',
-                'Child .env database settings were locked and restored.',
-                'Configuration profiles were forced to the child database (not posmaster).',
+                'Only application code was replaced.',
+                'Child database was not imported, migrated, seeded, or rewritten.',
+                'Child .env database connection string was locked and restored.',
+                'Child images folder (public/uploads) was left in place.',
                 'Uploaded files under storage/app were preserved.',
-                'No schema import, migrate, or data re-seed was run.',
             ],
         ];
     }
@@ -949,29 +1078,37 @@ class NewClientSetupService
         string $gitBranch,
         bool $preserveClientData = false
     ): void {
-        if ($ssh->isLocalMode()) {
-            // Hostinger Git deploy API often returns 500 on this account; copy from the master
-            // site on the same server instead (proc_open/exec are disabled, so no shell git).
-            @set_time_limit(0);
-            $sourceRoot = base_path();
-            if (!is_file($sourceRoot . DIRECTORY_SEPARATOR . 'artisan')) {
-                throw new RuntimeException('Master POSMaster files not found for local copy deploy.');
+        $uploadsStash = $preserveClientData
+            ? $this->stashChildPublicUploads($ssh, $domainRoot)
+            : null;
+
+        try {
+            if ($ssh->isLocalMode()) {
+                // Hostinger Git deploy API often returns 500 on this account; copy from the master
+                // site on the same server instead (proc_open/exec are disabled, so no shell git).
+                @set_time_limit(0);
+                $sourceRoot = base_path();
+                if (!is_file($sourceRoot . DIRECTORY_SEPARATOR . 'artisan')) {
+                    throw new RuntimeException('Master POSMaster files not found for local copy deploy.');
+                }
+
+                $publicHtml = $domainRoot . '/public_html';
+                if (is_dir($publicHtml) || is_link($publicHtml) || is_file($publicHtml)) {
+                    $ssh->deletePath($publicHtml);
+                }
+
+                $this->copyMasterApplicationTree($sourceRoot, $domainRoot, $preserveClientData);
+                $this->publishPublicToPublicHtml($domainRoot);
+            } else {
+                // From a local PC: ship a tarball (includes vendor) instead of slow git clone + composer.
+                @set_time_limit(0);
+                $this->hostingerDeployCodeViaArchive($ssh, $domainRoot, $preserveClientData);
             }
-
-            $publicHtml = $domainRoot . '/public_html';
-            if (is_dir($publicHtml) || is_link($publicHtml) || is_file($publicHtml)) {
-                $ssh->deletePath($publicHtml);
+        } finally {
+            if ($uploadsStash !== null) {
+                $this->restoreChildPublicUploads($ssh, $domainRoot, $uploadsStash);
             }
-
-            $this->copyMasterApplicationTree($sourceRoot, $domainRoot, $preserveClientData);
-            $this->publishPublicToPublicHtml($domainRoot);
-
-            return;
         }
-
-        // From a local PC: ship a tarball (includes vendor) instead of slow git clone + composer.
-        @set_time_limit(0);
-        $this->hostingerDeployCodeViaArchive($ssh, $domainRoot, $preserveClientData);
     }
 
     /**
@@ -1016,6 +1153,8 @@ class NewClientSetupService
         ];
         if ($preserveClientData) {
             $excludes[] = 'storage/app';
+            $excludes[] = 'public/uploads';
+            $excludes[] = 'public/uploads/*';
         }
 
         $cmd = ['tar', '-czf', $localTar, '-C', $sourceRoot];
@@ -1058,6 +1197,7 @@ rm -f "$STAGING/.env" "$STAGING/.env.*" || true
 rm -rf "$STAGING/bootstrap/cache"
 mkdir -p "$STAGING/bootstrap/cache"
 rm -rf "$STAGING/storage/app" || true
+rm -rf "$STAGING/public/uploads" || true
 
 if command -v rsync >/dev/null 2>&1; then
   rsync -a --delete \
@@ -1065,13 +1205,22 @@ if command -v rsync >/dev/null 2>&1; then
     --exclude '.env.*' \
     --exclude 'storage/app' \
     --exclude 'storage/app/***' \
+    --exclude 'public/uploads' \
+    --exclude 'public/uploads/***' \
     --exclude 'public_html' \
     --exclude 'public_html/***' \
     --exclude '_panel_public_html_bak' \
     --exclude '_panel_public_html_bak/***' \
     "$STAGING"/ "$DOMAIN_ROOT"/
 else
-  # Fallback without rsync: replace code dirs only; keep .env + storage/app.
+  # Fallback without rsync: replace code dirs only; keep .env, storage/app, and images.
+  UPLOADS_BAK="/tmp/posmaster_refresh_uploads_${STAMP}"
+  rm -rf "$UPLOADS_BAK"
+  if [ -d "$DOMAIN_ROOT/public/uploads" ]; then
+    cp -a "$DOMAIN_ROOT/public/uploads" "$UPLOADS_BAK"
+  elif [ -d "$DOMAIN_ROOT/public_html/uploads" ]; then
+    cp -a "$DOMAIN_ROOT/public_html/uploads" "$UPLOADS_BAK"
+  fi
   for item in app bootstrap config css database img public resources routes scripts vendor \
       artisan composer.json composer.lock package.json vite.config.js phpunit.xml \
       .editorconfig .gitignore .user.ini web.config favicon.ico
@@ -1081,6 +1230,12 @@ else
       cp -a "$STAGING/$item" "$DOMAIN_ROOT/$item"
     fi
   done
+  if [ -d "$UPLOADS_BAK" ]; then
+    rm -rf "$DOMAIN_ROOT/public/uploads"
+    mkdir -p "$DOMAIN_ROOT/public"
+    cp -a "$UPLOADS_BAK" "$DOMAIN_ROOT/public/uploads"
+    rm -rf "$UPLOADS_BAK"
+  fi
 fi
 
 # Force original child .env back (DB settings must not change).
@@ -1250,6 +1405,172 @@ BASH;
         $this->publishPublicToPublicHtml($domainRoot);
     }
 
+    /**
+     * Connection keys that must stay identical across a code refresh.
+     */
+    protected function childConnectionFingerprint(string $envContents): string
+    {
+        $keys = [
+            'DB_CONNECTION', 'DB_HOST', 'DB_PORT', 'DB_DATABASE', 'DB_USERNAME', 'DB_PASSWORD',
+            'LOCAL_DB_HOST', 'LOCAL_DB_PORT', 'LOCAL_DB_DATABASE', 'LOCAL_DB_USERNAME', 'LOCAL_DB_PASSWORD',
+            'SYSTEM_DB_HOST', 'SYSTEM_DB_PORT', 'SYSTEM_DB_DATABASE', 'SYSTEM_DB_USERNAME', 'SYSTEM_DB_PASSWORD',
+        ];
+        $parts = [];
+        foreach ($keys as $key) {
+            $parts[] = $key . '=' . $this->readEnvKey($envContents, $key);
+        }
+
+        return sha1(implode("\n", $parts));
+    }
+
+    /**
+     * Hash of the child images folder so refresh can prove it was not replaced.
+     */
+    protected function childUploadsFingerprint(HostingerSshClient $ssh, string $domainRoot): string
+    {
+        $domainRoot = rtrim(str_replace('\\', '/', $domainRoot), '/');
+        $root = $domainRoot . '/public/uploads';
+        if (!$ssh->directoryExists($root) && $ssh->directoryExists($domainRoot . '/public_html/uploads')) {
+            $root = $domainRoot . '/public_html/uploads';
+        }
+        if (!$ssh->directoryExists($root)) {
+            return sha1('missing');
+        }
+
+        if ($ssh->isLocalMode()) {
+            return $this->hashLocalDirectory($root);
+        }
+
+        try {
+            $out = $ssh->run(
+                'cd ' . escapeshellarg($root)
+                . ' && find . -type f -print0 | sort -z | xargs -0 md5sum 2>/dev/null | md5sum',
+                120
+            );
+
+            return trim($out) !== '' ? trim($out) : sha1('empty');
+        } catch (Throwable $e) {
+            report($e);
+
+            return sha1('unreadable');
+        }
+    }
+
+    protected function hashLocalDirectory(string $root): string
+    {
+        $root = rtrim(str_replace('\\', '/', $root), '/');
+        $rows = [];
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS)
+        );
+        foreach ($iterator as $file) {
+            if (!$file->isFile()) {
+                continue;
+            }
+            $path = str_replace('\\', '/', $file->getPathname());
+            $relative = ltrim(substr($path, strlen($root)), '/');
+            $rows[] = $relative . '|' . $file->getSize() . '|' . md5_file($file->getPathname());
+        }
+        sort($rows);
+
+        return sha1(implode("\n", $rows));
+    }
+
+    /**
+     * Replace public/ from master without touching the child's uploads folder.
+     */
+    protected function replacePublicPreservingUploads(string $from, string $to): void
+    {
+        $from = rtrim(str_replace('\\', '/', $from), '/');
+        $to = rtrim(str_replace('\\', '/', $to), '/');
+        if (!is_dir($to) && !@mkdir($to, 0755, true) && !is_dir($to)) {
+            throw new RuntimeException('Could not create child public directory.');
+        }
+
+        foreach (scandir($to) ?: [] as $item) {
+            if ($item === '.' || $item === '..' || $item === 'uploads') {
+                continue;
+            }
+            $this->hostingerSsh()->deletePath($to . '/' . $item);
+        }
+
+        foreach (scandir($from) ?: [] as $item) {
+            if ($item === '.' || $item === '..' || $item === 'uploads') {
+                continue;
+            }
+            $src = $from . '/' . $item;
+            $dst = $to . '/' . $item;
+            if (is_dir($src)) {
+                $this->copyDirectory($src, $dst);
+            } elseif (!@copy($src, $dst)) {
+                throw new RuntimeException('Could not copy public file: ' . $src);
+            }
+        }
+    }
+
+    /**
+     * Copy child public/uploads aside before a design refresh replaces public/.
+     */
+    protected function stashChildPublicUploads(HostingerSshClient $ssh, string $domainRoot): ?string
+    {
+        $domainRoot = rtrim(str_replace('\\', '/', $domainRoot), '/');
+        $source = null;
+        foreach ([$domainRoot . '/public/uploads', $domainRoot . '/public_html/uploads'] as $candidate) {
+            if ($ssh->directoryExists($candidate)) {
+                $source = $candidate;
+                break;
+            }
+        }
+        if ($source === null) {
+            return null;
+        }
+
+        $stash = $domainRoot . '/storage/app/_refresh_uploads_bak';
+        $ssh->deletePath($stash);
+        $ssh->ensureDirs([$domainRoot . '/storage/app']);
+
+        if ($ssh->isLocalMode()) {
+            $this->copyDirectory($source, $stash);
+
+            return $stash;
+        }
+
+        $ssh->run(
+            'mkdir -p ' . escapeshellarg(dirname($stash))
+            . ' && cp -a ' . escapeshellarg($source) . ' ' . escapeshellarg($stash),
+            180
+        );
+
+        return $stash;
+    }
+
+    /**
+     * Put the child's product/category images back after master public/ is copied.
+     */
+    protected function restoreChildPublicUploads(HostingerSshClient $ssh, string $domainRoot, string $stash): void
+    {
+        $domainRoot = rtrim(str_replace('\\', '/', $domainRoot), '/');
+        $stash = rtrim(str_replace('\\', '/', $stash), '/');
+        if (!$ssh->directoryExists($stash)) {
+            return;
+        }
+
+        foreach ([$domainRoot . '/public/uploads', $domainRoot . '/public_html/uploads'] as $target) {
+            $ssh->ensureDirs([dirname($target)]);
+            if ($ssh->isLocalMode()) {
+                $this->copyDirectory($stash, $target);
+                continue;
+            }
+            $ssh->run(
+                'mkdir -p ' . escapeshellarg($target)
+                . ' && cp -a ' . escapeshellarg($stash) . '/. ' . escapeshellarg($target) . '/',
+                180
+            );
+        }
+
+        $ssh->deletePath($stash);
+    }
+
     protected function publishPublicToPublicHtml(string $domainRoot): void
     {
         $public = $domainRoot . '/public';
@@ -1337,6 +1658,11 @@ BASH;
                     // framework cache/sessions (ActiveDatabase profile cache was leaking
                     // posmaster DB credentials onto children).
                     $this->preserveChildStorageForRefresh($to);
+                    continue;
+                }
+                if ($item === 'public' && $preserveClientData) {
+                    // Replace public code/assets only. Never delete or overwrite child images.
+                    $this->replacePublicPreservingUploads($from, $to);
                     continue;
                 }
                 if (is_dir($to) || is_file($to) || is_link($to)) {

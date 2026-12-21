@@ -25,9 +25,11 @@ class NewSetupController extends Controller
             'result' => session('new_setup_result'),
             'refreshResult' => session('new_setup_refresh_result'),
             'refreshTargets' => $service->listRefreshableProjects(),
+            'refreshListWarning' => $service->refreshListWarning(),
             // Master always shows token management (add or replace)
             'showHostingerTokenForm' => true,
             'hostingerTokenSaved' => !$service->needsHostingerApiToken(),
+            'hostingerTokenAccepted' => $service->hostingerApiTokenAccepted(),
         ]);
     }
 
@@ -110,7 +112,7 @@ class NewSetupController extends Controller
             'subdomain' => ['required', 'string', 'max:40', 'regex:/^[a-z0-9]+(-[a-z0-9]+)*$/'],
             'confirm_refresh' => ['accepted'],
         ], [
-            'confirm_refresh.accepted' => 'You must confirm this will overwrite code/design on the selected project only.',
+            'confirm_refresh.accepted' => 'You must confirm this will replace code only, and will not replace the database, connection string, or images folder.',
             'subdomain.regex' => 'Subdomain may use lowercase letters, numbers, and hyphens only.',
         ]);
 
@@ -127,7 +129,7 @@ class NewSetupController extends Controller
         return redirect()
             ->route('setup.new')
             ->with('new_setup_refresh_result', $result)
-            ->with('success', 'Project refreshed from master successfully.');
+            ->with('success', 'Project code refreshed from master. Database, connection string, and images were left unchanged.');
     }
 
     /**

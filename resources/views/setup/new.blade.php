@@ -33,13 +33,20 @@
          style="{{ empty($hostingerTokenSaved) ? 'background:#fff8e6;' : '' }}">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
             <div class="fw-semibold">Hostinger API token</div>
-            @if(!empty($hostingerTokenSaved))
+            @if(!empty($hostingerTokenSaved) && !empty($hostingerTokenAccepted))
                 <span class="badge text-bg-success">Saved on this master site</span>
+            @elseif(!empty($hostingerTokenSaved))
+                <span class="badge text-bg-danger">Saved token was rejected</span>
             @else
                 <span class="badge text-bg-danger">Required before Create</span>
             @endif
         </div>
-        @if(!empty($hostingerTokenSaved))
+        @if(!empty($hostingerTokenSaved) && empty($hostingerTokenAccepted))
+            <p class="small mb-2">
+                Hostinger rejected the token stored in this site’s <code>.env</code>.
+                Create a new token at hPanel, paste it below, then Save token.
+            </p>
+        @elseif(!empty($hostingerTokenSaved))
             <p class="small text-muted mb-2">
                 A token is already stored in this site’s <code>.env</code>. Paste a new one below only if you need to replace it.
             </p>
@@ -213,9 +220,8 @@
         <div>
             <h2 class="h5 mb-1">Refresh existing project from master</h2>
             <p class="small text-muted mb-0">
-                Push the latest <strong>design and code only</strong> from this master into one child project.
-                The child’s MySQL database name stays its own (never switches to posmaster),
-                and <code>.env</code> / uploads are preserved.
+                Push the latest <strong>code only</strong> from this master into one child project.
+                The child’s database, connection string, and images folder are never replaced.
             </p>
         </div>
     </div>
@@ -223,8 +229,12 @@
     <div class="alert alert-warning py-2 small mb-3">
         Reserved / master sites (for example <code>posmaster</code>) cannot be selected.
         Incomplete empty shells are not refreshable — finish Create New Project first.
-        This action does <strong>not</strong> import schema, migrate, seed, or overwrite database data.
+        This action replaces code only. It does <strong>not</strong> replace the database, connection string, or images folder.
     </div>
+
+    @if(!empty($refreshListWarning))
+        <div class="alert alert-warning py-2 small">{{ $refreshListWarning }}</div>
+    @endif
 
     @if(empty($refreshTargets))
         <div class="alert alert-secondary mb-0 small">
@@ -250,8 +260,8 @@
                     <div class="form-check">
                         <input class="form-check-input" type="checkbox" value="1" id="confirm_refresh" name="confirm_refresh" required>
                         <label class="form-check-label" for="confirm_refresh">
-                            I understand this overwrites <strong>code and design only</strong> on the selected project,
-                            and will <strong>not</strong> change its MySQL database, <code>.env</code>, or uploads.
+                            I understand this replaces <strong>code only</strong> on the selected project,
+                            and will <strong>not</strong> replace its database, connection string, or images folder.
                         </label>
                     </div>
                 </div>
