@@ -9,16 +9,16 @@
             <h1 class="h3 page-heading mb-1">Monthly Bill</h1>
             <p class="text-muted mb-0">
                 {{ $customer->customer_name }} ({{ $customer->customer_code }})
-                · {{ $months[$billingMonth] ?? $billingMonth }} {{ $billingYear }}
+                · {{ \Carbon\Carbon::parse($from)->format('d-M-Y') }} – {{ \Carbon\Carbon::parse($to)->format('d-M-Y') }}
             </p>
         </div>
         <div class="d-flex gap-2 flex-wrap">
-            <a href="{{ route('billing.monthly-bills', ['billing_month' => $billingMonth, 'billing_year' => $billingYear]) }}"
+            <a href="{{ route('billing.monthly-bills', ['start_date' => $from, 'end_date' => $to]) }}"
                class="btn btn-outline-secondary">Back to Monthly Bills</a>
             <a href="{{ route('billing.generate-bill', [
                     'customer_uid' => $customer->uid,
-                    'billing_month' => $billingMonth,
-                    'billing_year' => $billingYear,
+                    'start_date' => $from,
+                    'end_date' => $to,
                     'print' => 1,
                 ]) }}"
                class="btn btn-primary" target="_blank">Print Bill</a>

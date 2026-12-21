@@ -7,7 +7,13 @@
     <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
         <div>
             <h1 class="h3 page-heading mb-1">{{ isset($profile->uid) ? 'Edit' : 'Add' }} Configuration Profile</h1>
-            <p class="text-muted mb-0">Maintain one system configuration record at a time and choose which one is active.</p>
+            <p class="text-muted mb-0">
+                Database must match the shop name:
+                <strong>{{ $siteBinding['site_key'] ?? 'site' }}</strong>
+                →
+                <strong>{{ $siteBinding['expected_database'] ?? 'matching database' }}</strong>.
+                Example: profile <code>chicken</code> uses <code>u627902364_chicken</code>.
+            </p>
         </div>
         <a href="{{ route('configurations.index') }}" class="btn btn-outline-secondary btn-sm">Back to Configurations</a>
     </div>
@@ -116,7 +122,8 @@
                     <div class="invoice-meta-field">
                         <input id="db_database" type="text" name="db_database"
                                class="form-control form-control-sm invoice-meta-input"
-                               value="{{ old('db_database', $profile->db_database) }}" maxlength="150">
+                               value="{{ old('db_database', $profile->db_database) }}" maxlength="150"
+                               placeholder="{{ $siteBinding['expected_database'] ?? 'u627902364_sitename' }}">
                     </div>
                     <label class="invoice-meta-title" for="db_username">DB User</label>
                     <div class="invoice-meta-field">
@@ -156,6 +163,31 @@
 @endsection
 
 @push('scripts')
+<script>
+(function () {
+    var prefix = @json(\App\Support\SiteDatabase::accountPrefix());
+    var nameInput = document.getElementById('profile_name');
+    var dbInput = document.getElementById('db_database');
+    var userInput = document.getElementById('db_username');
+    if (!nameInput || !dbInput) return;
+    var lastAuto = dbInput.value;
+    function slug(v) { return String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
+    function fill() {
+        var key = slug(nameInput.value);
+        if (!key || key === 'default') return;
+        var expected = prefix + '_' + key;
+        if (!dbInput.value || dbInput.value === lastAuto) {
+            dbInput.value = expected;
+            lastAuto = expected;
+        }
+        if (userInput && (!userInput.value || userInput.value === lastAuto || userInput.value === expected)) {
+            userInput.value = expected;
+        }
+    }
+    nameInput.addEventListener('blur', fill);
+    nameInput.addEventListener('change', fill);
+})();
+</script>
 <script>
 (function () {
     var btn = document.getElementById('testDbConnectionBtn');

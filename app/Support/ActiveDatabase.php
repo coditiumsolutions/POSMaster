@@ -60,6 +60,15 @@ class ActiveDatabase
         $fallback = self::activeProfileConnection();
         $profile = $named ?? $fallback;
 
+        // Live shop sites stay on the database that matches the subdomain
+        // (posmaster.coditium.com → u627902364_posmaster, chicken.coditium.com → u627902364_chicken).
+        if ($profile !== null && !SiteDatabase::allowsDatabase($profile['db_database'] ?? null)) {
+            $profile = null;
+        }
+        if ($profile === null && $fallback !== null && SiteDatabase::allowsDatabase($fallback['db_database'] ?? null)) {
+            $profile = $fallback;
+        }
+
         if ($profile === null) {
             return false;
         }
@@ -80,7 +89,9 @@ class ActiveDatabase
         }
 
         // Named project DB failed — keep profile metadata for settings, restore default DB.
-        if ($named !== null && $fallback !== null && ($fallback['uid'] ?? null) !== ($named['uid'] ?? null)) {
+        if ($named !== null && $fallback !== null && ($fallback['uid'] ?? null) !== ($named['uid'] ?? null)
+            && SiteDatabase::allowsDatabase($fallback['db_database'] ?? null)
+        ) {
             self::rememberCurrentProfile($fallback);
             $ok = self::apply($fallback);
             self::$appliedThisRequest = $ok;

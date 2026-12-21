@@ -94,6 +94,14 @@ class UseActiveConfigurationDatabase
             }
         }
 
+        // Keep this host on its matching database even if a profile points elsewhere.
+        if (!ConnectionMode::isOffline()) {
+            $runtimeDb = (string) config('database.connections.mysql.database', '');
+            if (!\App\Support\SiteDatabase::allowsDatabase($runtimeDb)) {
+                ConnectionMode::applyOnlineBaseConnections();
+            }
+        }
+
         return $next($request);
     }
 

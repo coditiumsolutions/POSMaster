@@ -90,6 +90,10 @@ class BillingController extends Controller
     public function collections(Request $request)
     {
         [$billingMonth, $billingYear, $from, $to] = $this->resolveBillingPeriod($request);
+        $customerType = strtolower(trim((string) $request->get('customer_type', '')));
+        if (!in_array($customerType, ['walkin', 'monthly', 'credit'], true)) {
+            $customerType = '';
+        }
 
         // POS cash/credit receipts live on sales_invoices.paid_amount (createSale does not
         // write customer_payments). Include those, plus explicit CustomerPayment receipts.
@@ -115,6 +119,11 @@ class BillingController extends Controller
                     'ref_no' => $invoice->invoice_no,
                     'collection_date' => $invoice->invoice_date,
                     'customer_name' => optional($invoice->customer)->customer_name ?: 'Walk-in',
+                    'customer_type' => $this->collectionCustomerType(
+                        $invoice->customer,
+                        $invoice->pos_type,
+                        $invoice->remarks
+                    ),
                     'payment_mode' => optional($invoice->paymentMethod)->payment_method_name
                         ?: ($invoice->pos_type ?: 'Cash'),
                     'amount' => (float) $invoice->paid_amount,
@@ -138,6 +147,7 @@ class BillingController extends Controller
                     'ref_no' => $payment->payment_no,
                     'collection_date' => $payment->payment_date,
                     'customer_name' => optional($payment->customer)->customer_name ?: '—',
+                    'customer_type' => $this->collectionCustomerType($payment->customer),
                     'payment_mode' => $payment->payment_mode ?: 'Receipt',
                     'amount' => $amount,
                     'reference' => $payment->reference_no ?: ($payment->remarks ?: 'Customer payment'),
@@ -148,6 +158,11 @@ class BillingController extends Controller
                     'sort_uid' => (int) $payment->uid,
                 ];
             });
+
+        if ($customerType !== '') {
+            $invoiceRows = $invoiceRows->where('customer_type', $customerType)->values();
+            $receiptRows = $receiptRows->where('customer_type', $customerType)->values();
+        }
 
         $invoicePaid = (float) $invoiceRows->sum('amount');
         $receiptUnapplied = (float) $receiptRows->sum('unapplied_amount');
@@ -217,6 +232,7 @@ class BillingController extends Controller
             'billingYear' => $billingYear,
             'from' => $from,
             'to' => $to,
+            'customerType' => $customerType,
             'months' => $this->monthOptions(),
             'years' => $this->yearOptions($billingYear),
         ]);
@@ -228,21 +244,23 @@ class BillingController extends Controller
         [$billingMonth, $billingYear, $from, $to] = $this->resolveBillingPeriod($request);
         $filter = trim((string) $request->get('filter', ''));
         $customerUid = $request->get('customer_uid');
-        $scope = $request->get('scope', 'period'); // period | all
+        $customerType = strtolower(trim((string) $request->get('customer_type', '')));
+        if (!in_array($customerType, ['walkin', 'monthly', 'credit'], true)) {
+            $customerType = '';
+        }
 
         $query = SalesInvoice::with('customer')
             ->where('invoice_status', '!=', 'Cancelled')
             ->where('invoice_status', '!=', 'Return')
-            ->where('invoice_status', '!=', 'Wastage');
-
-        if ($scope !== 'all') {
-            $query->whereDate('invoice_date', '>=', $from)
-                ->whereDate('invoice_date', '<=', $to);
-        }
+            ->where('invoice_status', '!=', 'Wastage')
+            ->whereDate('invoice_date', '>=', $from)
+            ->whereDate('invoice_date', '<=', $to);
 
         if ($customerUid) {
             $query->where('customer_uid', $customerUid);
         }
+
+        $this->applyInvoiceCustomerTypeFilter($query, $customerType);
 
         if ($filter !== '') {
             $query->where(function ($q) use ($filter) {
@@ -267,20 +285,16 @@ class BillingController extends Controller
             'balance' => (float) (clone $query)->sum('balance_amount'),
         ];
 
-        $customers = Customer::query()
-            ->where('is_active', true)
-            ->orderBy('customer_name')
-            ->get(['uid', 'customer_name', 'customer_code']);
-
         return view('billing.invoices', [
             'invoices' => $invoices,
             'totals' => $totals,
             'billingMonth' => $billingMonth,
             'billingYear' => $billingYear,
+            'from' => $from,
+            'to' => $to,
             'filter' => $filter,
             'customerUid' => $customerUid,
-            'scope' => $scope,
-            'customers' => $customers,
+            'customerType' => $customerType,
             'months' => $this->monthOptions(),
             'years' => $this->yearOptions($billingYear),
         ]);
@@ -405,20 +419,126 @@ class BillingController extends Controller
 
     private function resolveBillingPeriod(Request $request): array
     {
-        $billingMonth = (int) $request->get('billing_month', (int) now()->format('n'));
-        $billingYear = (int) $request->get('billing_year', (int) now()->format('Y'));
+        $from = $this->parseFilterDate($request->get('start_date'));
+        $to = $this->parseFilterDate($request->get('end_date'));
 
-        if ($billingMonth < 1 || $billingMonth > 12) {
-            $billingMonth = (int) now()->format('n');
+        // Keep old month/year links working if dates are not supplied.
+        if ($from === null && $to === null && ($request->filled('billing_month') || $request->filled('billing_year'))) {
+            $billingMonth = (int) $request->get('billing_month', (int) now()->format('n'));
+            $billingYear = (int) $request->get('billing_year', (int) now()->format('Y'));
+            if ($billingMonth < 1 || $billingMonth > 12) {
+                $billingMonth = (int) now()->format('n');
+            }
+            if ($billingYear < 2000 || $billingYear > 2100) {
+                $billingYear = (int) now()->format('Y');
+            }
+            $from = Carbon::create($billingYear, $billingMonth, 1)->startOfDay()->format('Y-m-d');
+            $to = Carbon::create($billingYear, $billingMonth, 1)->endOfMonth()->format('Y-m-d');
         }
-        if ($billingYear < 2000 || $billingYear > 2100) {
-            $billingYear = (int) now()->format('Y');
+
+        if ($from === null) {
+            $from = now()->startOfMonth()->format('Y-m-d');
+        }
+        if ($to === null) {
+            $to = now()->endOfMonth()->format('Y-m-d');
+        }
+        if ($from > $to) {
+            [$from, $to] = [$to, $from];
         }
 
-        $from = Carbon::create($billingYear, $billingMonth, 1)->startOfDay()->format('Y-m-d');
-        $to = Carbon::create($billingYear, $billingMonth, 1)->endOfMonth()->format('Y-m-d');
+        $fromDate = Carbon::parse($from);
 
-        return [$billingMonth, $billingYear, $from, $to];
+        return [(int) $fromDate->format('n'), (int) $fromDate->format('Y'), $from, $to];
+    }
+
+    private function applyInvoiceCustomerTypeFilter($query, string $customerType): void
+    {
+        if ($customerType === 'monthly') {
+            $query->where(function ($q) {
+                $q->where('pos_type', 'Monthly')
+                    ->orWhere('remarks', 'like', 'Monthly Supply%')
+                    ->orWhereHas('customer', function ($cq) {
+                        $cq->where('customer_type', 'monthly');
+                    });
+            });
+
+            return;
+        }
+
+        if ($customerType === 'walkin') {
+            $query->where(function ($q) {
+                $q->whereNull('customer_uid')
+                    ->orWhere('pos_type', 'Walk-In')
+                    ->orWhereHas('customer', function ($cq) {
+                        $cq->where('customer_code', 'C001')
+                            ->orWhere('customer_name', 'like', '%Walk-in%');
+                    });
+            })->where(function ($q) {
+                $q->whereNull('pos_type')->orWhere('pos_type', '!=', 'Monthly');
+            })->where(function ($q) {
+                $q->whereNull('remarks')->orWhere('remarks', 'not like', 'Monthly Supply%');
+            })->whereDoesntHave('customer', function ($cq) {
+                $cq->where('customer_type', 'monthly');
+            });
+
+            return;
+        }
+
+        if ($customerType === 'credit') {
+            $query->where(function ($q) {
+                $q->where('pos_type', 'Credit')
+                    ->orWhereHas('customer', function ($cq) {
+                        $cq->where('customer_code', '!=', 'C001')
+                            ->where('customer_name', 'not like', '%Walk-in%')
+                            ->where(function ($tq) {
+                                $tq->whereNull('customer_type')
+                                    ->orWhere('customer_type', '!=', 'monthly');
+                            });
+                    });
+            })->where(function ($q) {
+                $q->whereNull('pos_type')->orWhere('pos_type', '!=', 'Monthly');
+            })->where(function ($q) {
+                $q->whereNull('remarks')->orWhere('remarks', 'not like', 'Monthly Supply%');
+            });
+        }
+    }
+
+    private function collectionCustomerType($customer, ?string $posType = null, ?string $remarks = null): string
+    {
+        $code = strtoupper(trim((string) optional($customer)->customer_code));
+        $name = (string) optional($customer)->customer_name;
+        $type = strtolower(trim((string) optional($customer)->customer_type));
+        $pos = strtolower(trim((string) $posType));
+        $remarks = (string) $remarks;
+
+        if ($type === 'monthly' || $pos === 'monthly' || stripos($remarks, 'Monthly Supply') === 0) {
+            return 'monthly';
+        }
+
+        if (
+            $customer === null
+            || $pos === 'walk-in'
+            || $code === 'C001'
+            || stripos($name, 'walk-in') !== false
+        ) {
+            return 'walkin';
+        }
+
+        return 'credit';
+    }
+
+    private function parseFilterDate(mixed $value): ?string
+    {
+        $value = trim((string) $value);
+        if ($value === '') {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($value)->format('Y-m-d');
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     private function monthOptions(): array

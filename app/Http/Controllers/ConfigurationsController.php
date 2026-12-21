@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Configuration;
 use App\Models\ConfigurationProfile;
 use App\Support\ActiveDatabase;
+use App\Support\SiteDatabase;
 use App\Support\SystemSettings;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -38,7 +39,9 @@ class ConfigurationsController extends Controller
         $activeProfile = $profiles->firstWhere('is_active', true);
         $userProject = auth()->user()->project_name ?? null;
 
-        return view('configurations.index', compact('profiles', 'runtimeDb', 'activeProfile', 'userProject'));
+        $siteBinding = SiteDatabase::bindingSummary($activeProfile->db_database ?? null);
+
+        return view('configurations.index', compact('profiles', 'runtimeDb', 'activeProfile', 'userProject', 'siteBinding'));
     }
 
     public function create()
@@ -47,12 +50,13 @@ class ConfigurationsController extends Controller
             'profile' => new ConfigurationProfile(['is_active' => false]),
             'values' => SystemSettings::defaults(),
             'activeProfileExists' => ConfigurationProfile::where('is_active', true)->exists(),
+            'siteBinding' => SiteDatabase::bindingSummary(),
         ]);
     }
 
     public function store(Request $request)
     {
-        $validated = $this->validateProfile($request);
+        $validated = $this->bindProfileDatabase($this->validateProfile($request));
         $now = now();
 
         DB::connection(ActiveDatabase::SYSTEM_CONNECTION)->transaction(function () use ($validated, $now) {
@@ -94,13 +98,14 @@ class ConfigurationsController extends Controller
             'profile' => $profile,
             'values' => $this->profileValues($profile),
             'activeProfileExists' => ConfigurationProfile::where('is_active', true)->where('uid', '<>', $profile->uid)->exists(),
+            'siteBinding' => SiteDatabase::bindingSummary($profile->db_database),
         ]);
     }
 
     public function update(Request $request, $uid)
     {
         $profile = ConfigurationProfile::with('configurations')->findOrFail($uid);
-        $validated = $this->validateProfile($request, $profile->uid);
+        $validated = $this->bindProfileDatabase($this->validateProfile($request, $profile->uid), $profile);
         $now = now();
 
         $becameActive = false;
@@ -251,6 +256,53 @@ class ConfigurationsController extends Controller
                 'message' => 'Connection failed: ' . $e->getMessage(),
             ], 422);
         }
+    }
+
+    /**
+     * Fill DB name/user from the profile/site key and keep an active profile
+     * on the database that matches this subdomain.
+     *
+     * @param  array<string,mixed>  $validated
+     * @return array<string,mixed>
+     */
+    private function bindProfileDatabase(array $validated, ?ConfigurationProfile $existing = null): array
+    {
+        $profileKey = SiteDatabase::slug((string) ($validated['profile_name'] ?? ''));
+        $siteKey = SiteDatabase::currentSiteKey();
+        $database = trim((string) ($validated['db_database'] ?? ''));
+
+        if ($database === '') {
+            $fillKey = $profileKey !== '' && $profileKey !== 'default' ? $profileKey : (string) $siteKey;
+            $expected = SiteDatabase::expectedDatabase($fillKey);
+            if ($expected) {
+                $validated['db_database'] = $expected;
+                $database = $expected;
+            }
+        }
+
+        if (trim((string) ($validated['db_username'] ?? '')) === '' && $database !== '') {
+            $validated['db_username'] = $database;
+        }
+
+        $willBeActive = !empty($validated['is_active']) || ($existing && $existing->is_active);
+
+        if ($profileKey !== '' && $profileKey !== 'default' && $database !== ''
+            && !SiteDatabase::databaseMatchesSite($database, $profileKey)
+        ) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'db_database' => 'Profile "' . ($validated['profile_name'] ?? '') . '" must use database '
+                    . SiteDatabase::expectedDatabase($profileKey) . '.',
+            ]);
+        }
+
+        if ($willBeActive && $siteKey && $database !== '' && !SiteDatabase::databaseMatchesSite($database, $siteKey)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'db_database' => 'Active profile must use the database that matches this site ('
+                    . $siteKey . ' → ' . SiteDatabase::expectedDatabase($siteKey) . ').',
+            ]);
+        }
+
+        return $validated;
     }
 
     private function validateProfile(Request $request, ?int $profileUid = null): array

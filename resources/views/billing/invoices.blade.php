@@ -1,18 +1,14 @@
 @extends('layouts.app')
 
-@section('title', 'Billing Invoices')
+@section('title', 'Sale Invoices')
 
 @section('content')
 <div class="container-fluid">
     <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
         <div>
-            <h1 class="h3 page-heading mb-1">Invoices</h1>
+            <h1 class="h3 page-heading mb-1">Sale Invoices</h1>
             <p class="text-muted mb-0">
-                @if($scope === 'all')
-                    All invoices
-                @else
-                    {{ $months[$billingMonth] ?? $billingMonth }} {{ $billingYear }}
-                @endif
+                {{ \Carbon\Carbon::parse($from)->format('d-M-Y') }} – {{ \Carbon\Carbon::parse($to)->format('d-M-Y') }}
             </p>
         </div>
     </div>
@@ -20,39 +16,27 @@
     <div class="bg-white border rounded p-3 mb-3">
         <form method="GET" action="{{ route('billing.invoices') }}" class="row g-2 align-items-end">
             <div class="col-md-2">
-                <label class="form-label small mb-0" for="billing_month">Billing Month</label>
-                <select id="billing_month" name="billing_month" class="form-select form-select-sm">
-                    @foreach($months as $num => $label)
-                        <option value="{{ $num }}" @selected((int)$billingMonth === (int)$num)>{{ $label }}</option>
-                    @endforeach
-                </select>
+                <label class="form-label small mb-0" for="start_date">Start Date</label>
+                <input type="date" id="start_date" name="start_date" class="form-control form-control-sm"
+                       value="{{ $from }}">
             </div>
             <div class="col-md-2">
-                <label class="form-label small mb-0" for="billing_year">Billing Year</label>
-                <select id="billing_year" name="billing_year" class="form-select form-select-sm">
-                    @foreach($years as $y)
-                        <option value="{{ $y }}" @selected((int)$billingYear === (int)$y)>{{ $y }}</option>
-                    @endforeach
-                </select>
-            </div>
-            <div class="col-md-2">
-                <label class="form-label small mb-0" for="scope">Scope</label>
-                <select id="scope" name="scope" class="form-select form-select-sm">
-                    <option value="period" @selected($scope === 'period')>Selected month</option>
-                    <option value="all" @selected($scope === 'all')>All invoices</option>
-                </select>
+                <label class="form-label small mb-0" for="end_date">End Date</label>
+                <input type="date" id="end_date" name="end_date" class="form-control form-control-sm"
+                       value="{{ $to }}">
             </div>
             <div class="col-md-3">
-                <label class="form-label small mb-0" for="customer_uid">Customer</label>
-                <select id="customer_uid" name="customer_uid" class="form-select form-select-sm">
+                <label class="form-label small mb-0" for="customer_type">Customer Type</label>
+                <select id="customer_type" name="customer_type" class="form-select form-select-sm">
                     <option value="">All customers</option>
-                    @foreach($customers as $c)
-                        <option value="{{ $c->uid }}" @selected((string)$customerUid === (string)$c->uid)>
-                            {{ $c->customer_name }}
-                        </option>
-                    @endforeach
+                    <option value="walkin" @selected(($customerType ?? '') === 'walkin')>Walkin</option>
+                    <option value="monthly" @selected(($customerType ?? '') === 'monthly')>Monthly</option>
+                    <option value="credit" @selected(($customerType ?? '') === 'credit')>Credit Customers</option>
                 </select>
             </div>
+            @if(!empty($customerUid))
+                <input type="hidden" name="customer_uid" value="{{ $customerUid }}">
+            @endif
             <div class="col-md-3">
                 <label class="form-label small mb-0" for="filter">Filter</label>
                 <input type="text" id="filter" name="filter" class="form-control form-control-sm"

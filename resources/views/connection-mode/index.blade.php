@@ -12,7 +12,8 @@
         : 'You are using the ONLINE (Hostinger) database.';
     $switchMode = $offline ? 'online' : 'offline';
     $switchLabel = $offline ? 'Go Online' : 'Go Offline';
-    $siteKey = $offlineSite['site_key'] ?? null;
+    $siteKey = $offlineSite['site_key'] ?? ($siteBinding['site_key'] ?? null);
+    $binding = $siteBinding ?? [];
 @endphp
 
 <div class="container-fluid">
@@ -36,6 +37,41 @@
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
     @endif
+
+    <div class="card mb-4 border {{ !empty($binding['matched']) ? 'border-success' : 'border-danger' }}">
+        <div class="card-body">
+            <h2 class="h5 mb-3">Site ↔ database match</h2>
+            <dl class="row mb-0 small">
+                <dt class="col-sm-4">This site</dt>
+                <dd class="col-sm-8">
+                    <strong>{{ $binding['host'] ?: '—' }}</strong>
+                    @if(!empty($binding['site_key']))
+                        · subdomain/key <strong>{{ $binding['site_key'] }}</strong>
+                    @endif
+                </dd>
+                <dt class="col-sm-4">Must use database</dt>
+                <dd class="col-sm-8"><strong>{{ $binding['expected_database'] ?? '—' }}</strong></dd>
+                <dt class="col-sm-4">Online .env database</dt>
+                <dd class="col-sm-8">{{ $binding['env_database'] ?? '—' }}</dd>
+                <dt class="col-sm-4">Active profile database</dt>
+                <dd class="col-sm-8">{{ $binding['profile_database'] ?: '—' }}</dd>
+                <dt class="col-sm-4">Match</dt>
+                <dd class="col-sm-8">
+                    @if(!empty($binding['matched']))
+                        <span class="badge text-bg-success">Matched</span>
+                        {{ $binding['site_key'] ?? 'site' }} uses {{ $binding['expected_database'] ?? 'its database' }}.
+                    @else
+                        <span class="badge text-bg-danger">Not matched</span>
+                        This site must use <strong>{{ $binding['expected_database'] ?? 'its matching database' }}</strong>.
+                    @endif
+                </dd>
+            </dl>
+            <p class="small text-muted mb-0 mt-2">
+                Example: <code>posmaster.coditium.com</code> → <code>u627902364_posmaster</code>,
+                <code>chicken.coditium.com</code> → <code>u627902364_chicken</code>.
+            </p>
+        </div>
+    </div>
 
     <div class="pos-mode-status-panel {{ $offline ? 'is-offline' : 'is-online' }} mb-4">
         <div class="pos-mode-status-label">Current mode</div>

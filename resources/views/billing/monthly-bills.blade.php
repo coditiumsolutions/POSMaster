@@ -8,8 +8,7 @@
         <div>
             <h1 class="h3 page-heading mb-1">Monthly Bills</h1>
             <p class="text-muted mb-0">
-                {{ $months[$billingMonth] ?? $billingMonth }} {{ $billingYear }}
-                ({{ \Carbon\Carbon::parse($from)->format('d-M-Y') }} – {{ \Carbon\Carbon::parse($to)->format('d-M-Y') }})
+                {{ \Carbon\Carbon::parse($from)->format('d-M-Y') }} – {{ \Carbon\Carbon::parse($to)->format('d-M-Y') }}
             </p>
         </div>
     </div>
@@ -21,30 +20,24 @@
     <div class="bg-white border rounded p-3 mb-3">
         <form method="GET" action="{{ route('billing.monthly-bills') }}" class="row g-2 align-items-end">
             <div class="col-md-2">
-                <label class="form-label small mb-0" for="billing_month">Billing Month</label>
-                <select id="billing_month" name="billing_month" class="form-select form-select-sm">
-                    @foreach($months as $num => $label)
-                        <option value="{{ $num }}" @selected((int)$billingMonth === (int)$num)>{{ $label }}</option>
-                    @endforeach
-                </select>
+                <label class="form-label small mb-0" for="start_date">Start Date</label>
+                <input type="date" id="start_date" name="start_date" class="form-control form-control-sm"
+                       value="{{ $from }}">
             </div>
             <div class="col-md-2">
-                <label class="form-label small mb-0" for="billing_year">Billing Year</label>
-                <select id="billing_year" name="billing_year" class="form-select form-select-sm">
-                    @foreach($years as $y)
-                        <option value="{{ $y }}" @selected((int)$billingYear === (int)$y)>{{ $y }}</option>
-                    @endforeach
-                </select>
+                <label class="form-label small mb-0" for="end_date">End Date</label>
+                <input type="date" id="end_date" name="end_date" class="form-control form-control-sm"
+                       value="{{ $to }}">
             </div>
-            <div class="col-md-4">
+            <div class="col-md-3">
                 <label class="form-label small mb-0" for="filter">Filter</label>
                 <input type="text" id="filter" name="filter" class="form-control form-control-sm"
                        value="{{ $filter }}" placeholder="Customer name, code, or mobile…">
             </div>
             <div class="col-auto">
                 <button type="submit" class="btn btn-sm btn-secondary">Filter</button>
-                @if($filter !== '')
-                    <a href="{{ route('billing.monthly-bills', ['billing_month' => $billingMonth, 'billing_year' => $billingYear]) }}"
+                @if($filter !== '' || request()->filled('start_date') || request()->filled('end_date'))
+                    <a href="{{ route('billing.monthly-bills') }}"
                        class="btn btn-sm btn-outline-secondary">Clear</a>
                 @endif
             </div>
@@ -87,23 +80,22 @@
                                        href="{{ route('customer-payments.create', [
                                            'customer_uid' => $c->uid,
                                            'return_to' => route('billing.monthly-bills', [
-                                               'billing_month' => $billingMonth,
-                                               'billing_year' => $billingYear,
+                                               'start_date' => $from,
+                                               'end_date' => $to,
                                                'filter' => $filter,
                                            ], false),
                                        ]) }}">Add Payment</a>
                                     <a class="btn btn-sm btn-outline-primary"
                                        href="{{ route('billing.invoices', [
-                                           'billing_month' => $billingMonth,
-                                           'billing_year' => $billingYear,
+                                           'start_date' => $from,
+                                           'end_date' => $to,
                                            'customer_uid' => $c->uid,
-                                           'scope' => 'period',
                                        ]) }}">Open Invoices</a>
                                     <a class="btn btn-sm btn-primary"
                                        href="{{ route('billing.generate-bill', [
                                            'customer_uid' => $c->uid,
-                                           'billing_month' => $billingMonth,
-                                           'billing_year' => $billingYear,
+                                           'start_date' => $from,
+                                           'end_date' => $to,
                                        ]) }}">Generate Bill</a>
                                 </td>
                             </tr>

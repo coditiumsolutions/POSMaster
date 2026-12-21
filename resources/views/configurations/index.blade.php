@@ -26,6 +26,19 @@
                 @if(!empty($userProject))
                     <div class="text-muted">Your user project_name: <strong>{{ $userProject }}</strong></div>
                 @endif
+                @if(!empty($siteBinding))
+                    <div class="mt-1">
+                        Site match:
+                        <strong>{{ $siteBinding['site_key'] ?? '—' }}</strong>
+                        →
+                        <strong>{{ $siteBinding['expected_database'] ?? '—' }}</strong>
+                        @if(!empty($siteBinding['matched']))
+                            <span class="badge text-bg-success">Matched</span>
+                        @else
+                            <span class="badge text-bg-danger">Not matched</span>
+                        @endif
+                    </div>
+                @endif
             </div>
         </div>
         <a href="{{ route('configurations.create') }}" class="btn btn-primary">Add Configuration Profile</a>

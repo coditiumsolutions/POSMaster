@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>Bill — {{ $customer->customer_name }} — {{ $months[$billingMonth] ?? $billingMonth }} {{ $billingYear }}</title>
+    <title>Bill — {{ $customer->customer_name }} — {{ \Carbon\Carbon::parse($from)->format('d-M-Y') }} to {{ \Carbon\Carbon::parse($to)->format('d-M-Y') }}</title>
     <style>
         body { font-family: Arial, sans-serif; font-size: 13px; color: #111; margin: 24px; }
         h1 { font-size: 18px; margin: 0 0 4px; }
@@ -29,8 +29,7 @@
     <h1>Monthly Bill</h1>
     <div class="meta">
         <div><strong>{{ $customer->customer_name }}</strong> ({{ $customer->customer_code }})</div>
-        <div>Period: {{ $months[$billingMonth] ?? $billingMonth }} {{ $billingYear }}
-            ({{ \Carbon\Carbon::parse($from)->format('d-M-Y') }} – {{ \Carbon\Carbon::parse($to)->format('d-M-Y') }})</div>
+        <div>Period: {{ \Carbon\Carbon::parse($from)->format('d-M-Y') }} – {{ \Carbon\Carbon::parse($to)->format('d-M-Y') }}</div>
         @if($customer->mobile_no)
             <div>Mobile: {{ $customer->mobile_no }}</div>
         @endif

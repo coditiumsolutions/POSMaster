@@ -86,9 +86,9 @@ class NavigationCatalog
                 'key' => 'Billing',
                 'title' => 'Billing',
                 'links' => [
-                    self::link('Monthly Bills', 'Billing', 'monthlyBills', ['icon' => 'bi-receipt-cutoff', 'route' => 'billing.monthly-bills']),
+                    self::link('Sale Invoices', 'Billing', 'invoices', ['icon' => 'bi-file-earmark-text', 'route' => 'billing.invoices']),
                     self::link('Collections', 'Billing', 'collections', ['icon' => 'bi-cash-coin', 'route' => 'billing.collections']),
-                    self::link('Invoices', 'Billing', 'invoices', ['icon' => 'bi-file-earmark-text', 'route' => 'billing.invoices']),
+                    self::link('Monthly Bills', 'Billing', 'monthlyBills', ['icon' => 'bi-receipt-cutoff', 'route' => 'billing.monthly-bills']),
                     self::link('Add Balance', 'Billing', 'addBalance', ['icon' => 'bi-wallet2', 'route' => 'billing.add-balance']),
                 ],
             ],

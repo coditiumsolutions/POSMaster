@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Services\DatabaseSyncService;
 use App\Services\OfflineSitePackageService;
+use App\Support\ActiveDatabase;
 use App\Support\ConnectionMode;
+use App\Support\SiteDatabase;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -28,6 +30,14 @@ class ConnectionModeController extends Controller
             $site = null;
         }
 
+        $profileDatabase = null;
+        try {
+            $profile = ActiveDatabase::activeProfileConnection();
+            $profileDatabase = $profile['db_database'] ?? null;
+        } catch (Throwable $e) {
+            $profileDatabase = null;
+        }
+
         return view('connection-mode.index', [
             'summary' => ConnectionMode::summary(),
             'pending' => $this->sync->pendingOutboxCount(),
@@ -35,6 +45,7 @@ class ConnectionModeController extends Controller
             'onlineReachable' => $this->sync->onlineReachable(),
             'localDbReady' => $this->sync->localDatabaseReady() || ConnectionMode::isLocalReady(),
             'offlineSite' => $site,
+            'siteBinding' => SiteDatabase::bindingSummary($profileDatabase),
         ]);
     }
 
