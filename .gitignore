@@ -32,5 +32,8 @@ yarn-error.log
 hostinger_export/
 storage/app/hostinger_export/
 storage/app/*.sql
+storage/app/db_mode.json
+storage/app/project-backups/
+/scripts/_*.php
 DO_NOT_UPLOAD_HERE
 _default_bak/

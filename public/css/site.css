@@ -13,7 +13,7 @@
 }
 
 body:has(.pos-topbar-tertiary) {
-  --pos-header-tertiary-height: 40px;
+  --pos-header-tertiary-height: 32px;
 }
 
 html, body { height: 100%; }
@@ -87,21 +87,27 @@ body {
 .pos-gold-bar {
   width: 100%;
   height: var(--pos-gold-bar-height);
-  background: #003366;
+  background: var(--pos-gold);
+}
+.pos-gold-bar-under-nav {
+  display: none;
+}
+body:has(.pos-topbar-tertiary) .pos-gold-bar-under-nav {
+  display: block;
 }
 
 .pos-topbar-secondary {
   width: 100%;
   min-height: var(--pos-header-secondary-height);
   height: auto;
-  background: var(--pos-topbar);
+  background: #fff;
   color: #000;
   display: flex;
   align-items: center;
   gap: 0.5rem;
   padding: 0.35rem 1rem;
   overflow: visible;
-  border-bottom: 1px solid #b8860b;
+  border-bottom: 0;
 }
 
 .pos-top-nav {
@@ -170,14 +176,14 @@ body {
   height: var(--pos-header-tertiary-height);
   min-height: var(--pos-header-tertiary-height);
   max-height: var(--pos-header-tertiary-height);
-  background: #e8eef5;
+  background: #62c1e5;
   color: #0f172a;
   display: flex;
   align-items: stretch;
   gap: 0;
   padding: 0;
   overflow: hidden;
-  border-bottom: 1px solid #c5d0de;
+  border-bottom: 1px solid var(--pos-gold);
 }
 
 .pos-topbar-tertiary .pos-category-tiles {
@@ -200,8 +206,9 @@ body {
   width: auto;
   min-width: 0;
   max-width: none;
-  height: 100%;
-  min-height: 100%;
+  align-self: stretch;
+  height: calc(var(--pos-header-tertiary-height) - 1px);
+  min-height: calc(var(--pos-header-tertiary-height) - 1px);
   border-radius: 0;
   border-style: solid;
   border-width: 0 1px;
@@ -306,6 +313,9 @@ body {
   flex-direction: column;
   min-height: calc(100vh - var(--pos-header-primary-height) - var(--pos-gold-bar-height) - var(--pos-header-secondary-height) - var(--pos-header-tertiary-height));
   transition: width 0.2s ease, flex-basis 0.2s ease;
+}
+body:has(.pos-topbar-tertiary) .pos-sidebar {
+  min-height: calc(100vh - var(--pos-header-primary-height) - (var(--pos-gold-bar-height) * 2) - var(--pos-header-secondary-height) - var(--pos-header-tertiary-height));
 }
 
 .pos-sidebar-toggle-row {
@@ -683,35 +693,121 @@ a.pos-nav-link:hover { background: rgba(255, 255, 255, 0.06); color: #fff; text-
 }
 
 /* Barcode POS (from POS_MT site.css) */
-.pos-barcode-scan-wrap { max-width: 22rem; margin: 0 auto; }
-.pos-sale-panel--barcode-only .card-body {
-  min-height: 12rem;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+.pos-barcode-scan-wrap { max-width: none; margin: 0; width: 100%; }
+.pos-sale-layout--barcode-only {
+  height: calc(100vh - 8.75rem);
+  min-height: calc(100vh - 8.75rem);
 }
-.pos-barcode-center {
+.pos-sale-layout--barcode-only .pos-sale-pane,
+.pos-sale-layout--barcode-only .card {
+  min-height: 0;
+  height: 100%;
+}
+.pos-sale-panel--barcode-only .card-body,
+.pos-barcode-catalog-body {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 0.75rem;
-  width: 100%;
-  padding: 1.25rem 1rem;
+  padding: 0.85rem !important;
   flex: 1 1 auto;
-  text-align: center;
+  min-height: 0;
+  height: 100%;
 }
-.pos-barcode-center .pos-barcode-scan-wrap { text-align: left; width: 100%; max-width: 22rem; }
-.pos-barcode-hint { max-width: 22rem; line-height: 1.35; }
+.pos-barcode-scan-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0;
+  flex: 0 0 auto;
+  text-align: left;
+}
+.pos-barcode-scan-bar .pos-barcode-scan-wrap { text-align: left; width: 100%; max-width: none; }
+.pos-barcode-hint { max-width: none; line-height: 1.35; }
 .pos-barcode-scan-input {
   font-weight: 600;
   letter-spacing: 0.02em;
+  min-height: 2.6rem;
   border-color: #4f46e5;
   box-shadow: 0 0 0 1px rgba(79, 70, 229, 0.15);
 }
 .pos-barcode-scan-input:focus {
   border-color: #4338ca;
   box-shadow: 0 0 0 0.2rem rgba(79, 70, 229, 0.25);
+}
+.pos-barcode-added-cards {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  min-height: 14rem;
+  flex: 1 1 auto;
+}
+@media (max-width: 767.98px) {
+  .pos-sale-layout--barcode-only {
+    min-height: 0;
+    height: auto;
+  }
+  .pos-sale-layout--barcode-only .pos-sale-pane,
+  .pos-sale-layout--barcode-only .card,
+  .pos-barcode-catalog-body {
+    height: auto;
+  }
+}
+.pos-barcode-added-empty {
+  grid-column: 1 / -1;
+  padding: 1.25rem 0.5rem;
+  text-align: center;
+}
+.pos-barcode-added-card {
+  position: relative;
+  cursor: default;
+}
+.pos-barcode-added-hit {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: center;
+  cursor: pointer;
+}
+.pos-barcode-added-qty {
+  position: absolute;
+  top: 0.45rem;
+  left: 0.45rem;
+  z-index: 1;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.pos-barcode-added-remove {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  z-index: 2;
+  width: 1.55rem;
+  height: 1.55rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 1rem;
+  line-height: 1;
+}
+@media (max-width: 1100px) {
+  .pos-barcode-added-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .pos-barcode-added-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* Cash POS card catalog */

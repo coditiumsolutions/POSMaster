@@ -160,6 +160,46 @@ class HostingerSshClient
     }
 
     /**
+     * Download a remote file to a local path via SCP.
+     */
+    public function downloadFile(string $remotePath, string $localPath, int $timeoutSeconds = 600): void
+    {
+        $dir = dirname($localPath);
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+            throw new RuntimeException('Could not create directory for download: ' . $dir);
+        }
+
+        if ($this->localMode) {
+            if (!is_file($remotePath) || !@copy($remotePath, $localPath)) {
+                throw new RuntimeException('Could not copy file from: ' . $remotePath);
+            }
+
+            return;
+        }
+
+        if (!$this->configured()) {
+            throw new RuntimeException('Hostinger SSH is not configured (host/user/identity file).');
+        }
+
+        $source = sprintf('%s@%s:%s', $this->user, $this->host, $remotePath);
+        $cmd = [
+            $this->scpBinary(),
+            '-i', $this->identityFile,
+            '-P', (string) $this->port,
+            '-o', 'BatchMode=yes',
+            '-o', 'IdentitiesOnly=yes',
+            '-o', 'StrictHostKeyChecking=accept-new',
+            $source,
+            $localPath,
+        ];
+        $this->runProcess($cmd, $timeoutSeconds, 'SCP');
+
+        if (!is_file($localPath)) {
+            throw new RuntimeException('Download finished but the local file is missing: ' . $localPath);
+        }
+    }
+
+    /**
      * True when a remote (or local-mode) path exists as a directory.
      */
     public function directoryExists(string $path): bool

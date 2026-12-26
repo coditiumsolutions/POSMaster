@@ -63,7 +63,7 @@
                         <label class="invoice-meta-title" for="payment_mode">Payment Mode *</label>
                         <div class="invoice-meta-field">
                             <select id="payment_mode" name="payment_mode" class="form-select form-select-sm invoice-meta-input" required>
-                                @foreach(['Cash', 'Bank Transfer', 'Cheque', 'Card'] as $mode)
+                                @foreach(['Cash', 'Bank Transfer', 'Cheque', 'Card', 'Easy Paisa', 'Jazz Cash'] as $mode)
                                     <option value="{{ $mode }}" @selected(old('payment_mode', 'Cash') === $mode)>{{ $mode }}</option>
                                 @endforeach
                             </select>

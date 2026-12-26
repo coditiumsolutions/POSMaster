@@ -33,6 +33,7 @@ use App\Http\Controllers\ModulesController;
 use App\Http\Controllers\SetupController;
 use App\Http\Controllers\SystemSetupController;
 use App\Http\Controllers\NewSetupController;
+use App\Http\Controllers\ProjectBackupController;
 use App\Http\Controllers\ConnectionModeController;
 use Illuminate\Support\Facades\Route;
 
@@ -79,7 +80,10 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/setup/new', [NewSetupController::class, 'create'])->name('setup.new');
         Route::post('/setup/new', [NewSetupController::class, 'store'])->name('setup.new.store');
         Route::post('/setup/new/hostinger-token', [NewSetupController::class, 'storeHostingerToken'])->name('setup.new.hostinger-token');
+        Route::post('/setup/refresh', [NewSetupController::class, 'refresh'])->name('setup.refresh');
         Route::post('/setup/new/refresh', [NewSetupController::class, 'refresh'])->name('setup.new.refresh');
+        Route::post('/setup/backup', [ProjectBackupController::class, 'store'])->name('setup.backup');
+        Route::get('/setup/backup/{backup}/download', [ProjectBackupController::class, 'download'])->name('setup.backup.download');
     });
 
 
@@ -95,6 +99,10 @@ Route::middleware(['auth'])->group(function () {
     });
 
     // Products Routes
+    Route::get('/products/{uid}/usage', [ProductsController::class, 'usage'])->name('products.usage');
+    Route::post('/products/{uid}/deactivate', [ProductsController::class, 'deactivate'])->name('products.deactivate');
+    Route::delete('/products/{uid}/sales-lines/{lineUid}', [ProductsController::class, 'destroySalesLine'])->name('products.sales-lines.destroy');
+    Route::delete('/products/{uid}/sales-lines', [ProductsController::class, 'destroyAllSalesLines'])->name('products.sales-lines.destroy-all');
     Route::resource('products', ProductsController::class);
 
     // Customers Routes

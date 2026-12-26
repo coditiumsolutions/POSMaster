@@ -4,9 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\Branch;
 use App\Models\Inventory;
+use App\Models\InventoryTransaction;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\ProductUnit;
+use App\Models\SalesInvoice;
+use App\Models\SalesInvoiceDetail;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -231,10 +234,12 @@ class ProductsController extends Controller
         }
 
         if ($reasons) {
-            return back()->with(
-                'error',
-                "Cannot delete \"{$label}\" because it is used in " . implode(', ', $reasons) . '. Remove those records first, or mark the product inactive instead.'
-            );
+            return redirect()
+                ->route('products.usage', $uid)
+                ->with(
+                    'error',
+                    "Cannot delete \"{$label}\" because it is used in " . implode(', ', $reasons) . '. Remove those records first, or mark the product inactive instead.'
+                );
         }
 
         try {
@@ -254,6 +259,214 @@ class ProductsController extends Controller
         }
 
         return back()->with('success', "Product \"{$label}\" deleted successfully!");
+    }
+
+    public function usage($uid)
+    {
+        $product = Product::findOrFail($uid);
+        $label = $this->productLabel($product);
+        $usage = $this->productUsage($uid);
+
+        return view('products.usage', compact('product', 'label', 'usage'));
+    }
+
+    public function deactivate($uid)
+    {
+        $product = Product::findOrFail($uid);
+        $product->is_active = false;
+        $product->save();
+
+        return redirect()
+            ->route('products.index')
+            ->with('success', 'Product "' . $this->productLabel($product) . '" marked inactive. It will no longer appear on POS.');
+    }
+
+    public function destroySalesLine($uid, $lineUid)
+    {
+        $product = Product::findOrFail($uid);
+        $line = SalesInvoiceDetail::where('uid', $lineUid)
+            ->where('product_uid', $uid)
+            ->firstOrFail();
+
+        DB::transaction(function () use ($product, $line) {
+            $this->removeSalesInvoiceLine($product, $line);
+        });
+
+        return redirect()
+            ->route('products.usage', $uid)
+            ->with('success', 'Sales invoice line deleted. Stock was restored if the invoice was still active.');
+    }
+
+    public function destroyAllSalesLines($uid)
+    {
+        $product = Product::findOrFail($uid);
+        $lines = SalesInvoiceDetail::where('product_uid', $uid)->orderBy('uid')->get();
+
+        DB::transaction(function () use ($product, $lines) {
+            foreach ($lines as $line) {
+                $this->removeSalesInvoiceLine($product, $line);
+            }
+        });
+
+        $remaining = $this->productUsage($uid);
+        if (!$remaining['blocked']) {
+            return redirect()
+                ->route('products.usage', $uid)
+                ->with('success', 'All related sales invoice lines were deleted. You can delete the product now.');
+        }
+
+        return redirect()
+            ->route('products.usage', $uid)
+            ->with('success', 'Related sales invoice lines were deleted. Other records still block product delete.');
+    }
+
+    private function productLabel(Product $product): string
+    {
+        return trim(($product->product_code ? $product->product_code . ' - ' : '') . ($product->product_name ?? 'Product'));
+    }
+
+    /**
+     * @return array{
+     *   blocked:bool,
+     *   sales: \Illuminate\Support\Collection,
+     *   purchases: \Illuminate\Support\Collection,
+     *   adjustments: \Illuminate\Support\Collection,
+     *   supplies: \Illuminate\Support\Collection
+     * }
+     */
+    private function productUsage($uid): array
+    {
+        $sales = DB::table('sales_invoice_details as d')
+            ->leftJoin('sales_invoices as i', 'i.uid', '=', 'd.sales_invoice_uid')
+            ->where('d.product_uid', $uid)
+            ->orderByDesc('i.invoice_date')
+            ->orderByDesc('d.uid')
+            ->get([
+                'd.uid as line_uid',
+                'd.sales_invoice_uid',
+                'd.quantity',
+                'd.unit_price',
+                'd.total_amount',
+                'i.invoice_no',
+                'i.invoice_date',
+                'i.invoice_status',
+                'i.payment_status',
+                'i.net_amount',
+            ]);
+
+        $purchases = DB::table('purchase_invoice_details as d')
+            ->leftJoin('purchase_invoices as i', 'i.uid', '=', 'd.purchase_invoice_uid')
+            ->where('d.product_uid', $uid)
+            ->orderByDesc('d.uid')
+            ->get([
+                'd.uid as line_uid',
+                'd.purchase_invoice_uid',
+                'd.quantity',
+                'd.total_amount',
+                'i.purchase_invoice_no',
+            ]);
+
+        $adjustments = DB::table('stock_adjustment_details as d')
+            ->leftJoin('stock_adjustments as a', 'a.uid', '=', 'd.stock_adjustment_uid')
+            ->where('d.product_uid', $uid)
+            ->orderByDesc('d.uid')
+            ->get([
+                'd.uid as line_uid',
+                'd.stock_adjustment_uid',
+                'd.quantity',
+                'a.adjustment_no',
+            ]);
+
+        $supplies = DB::table('customer_monthly_supplies')
+            ->where('product_uid', $uid)
+            ->orderByDesc('uid')
+            ->get(['uid', 'customer_uid', 'quantity']);
+
+        return [
+            'blocked' => $sales->isNotEmpty() || $purchases->isNotEmpty() || $adjustments->isNotEmpty() || $supplies->isNotEmpty(),
+            'sales' => $sales,
+            'purchases' => $purchases,
+            'adjustments' => $adjustments,
+            'supplies' => $supplies,
+        ];
+    }
+
+    private function removeSalesInvoiceLine(Product $product, SalesInvoiceDetail $line): void
+    {
+        $invoice = SalesInvoice::with('details')->find($line->sales_invoice_uid);
+        $cancelled = $invoice && strcasecmp((string) $invoice->invoice_status, 'Cancelled') === 0;
+
+        if (!$cancelled) {
+            $this->restoreProductStock($product, (float) $line->quantity, $invoice?->invoice_no ?: ('Line-' . $line->uid));
+        }
+
+        $line->delete();
+
+        if (!$invoice) {
+            return;
+        }
+
+        $remaining = SalesInvoiceDetail::where('sales_invoice_uid', $invoice->uid)->get();
+        if ($remaining->isEmpty()) {
+            $invoice->invoice_status = 'Cancelled';
+            $invoice->payment_status = 'Cancelled';
+            $invoice->updated_date = now();
+            $invoice->save();
+            return;
+        }
+
+        $subTotal = 0.0;
+        $discount = 0.0;
+        $tax = 0.0;
+        $net = 0.0;
+        foreach ($remaining as $detail) {
+            $subTotal += round((float) $detail->quantity * (float) $detail->unit_price, 2);
+            $discount += (float) $detail->discount_amount;
+            $tax += (float) $detail->tax_amount;
+            $net += (float) $detail->total_amount;
+        }
+
+        $paid = min((float) $invoice->paid_amount, $net);
+        $invoice->sub_total = round($subTotal, 2);
+        $invoice->discount_amount = round($discount, 2);
+        $invoice->tax_amount = round($tax, 2);
+        $invoice->net_amount = round($net, 2);
+        $invoice->paid_amount = round($paid, 2);
+        $invoice->balance_amount = round(max(0, $net - $paid), 2);
+        $invoice->payment_status = $invoice->balance_amount <= 0 ? 'Paid' : ($paid > 0 ? 'Partial' : 'Unpaid');
+        $invoice->updated_date = now();
+        $invoice->save();
+    }
+
+    private function restoreProductStock(Product $product, float $quantity, string $referenceNo): void
+    {
+        if ($quantity == 0.0) {
+            return;
+        }
+
+        $branchUid = (int) ($product->branch_uid ?: 0);
+        $inventory = $branchUid > 0
+            ? Inventory::findForProductBranch((int) $product->uid, $branchUid)
+            : Inventory::where('product_uid', $product->uid)->whereNull('warehouse_uid')->first();
+
+        if ($inventory) {
+            $inventory->quantity_in_stock = (float) $inventory->quantity_in_stock + $quantity;
+            $inventory->quantity_available = (float) $inventory->quantity_available + $quantity;
+            $inventory->quantity_in = (float) ($inventory->quantity_in ?? 0) + $quantity;
+            $inventory->updated_date = now();
+            $inventory->save();
+        }
+
+        InventoryTransaction::create([
+            'product_uid' => $product->uid,
+            'warehouse_uid' => null,
+            'transaction_type' => 'Return',
+            'reference_no' => $referenceNo,
+            'transaction_date' => now(),
+            'quantity' => abs($quantity),
+            'remarks' => 'Removed sales line ' . $referenceNo,
+            'created_date' => now(),
+        ]);
     }
 
     private function storeProductImage(Product $product, UploadedFile $file): void

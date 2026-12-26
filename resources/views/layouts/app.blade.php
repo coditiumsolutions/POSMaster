@@ -86,6 +86,7 @@
             </nav>
             <div class="pos-topbar-bg-brand" aria-hidden="true">Developed By: Coditium Solutions (+92 333-5191392)</div>
         </header>
+        <div class="pos-gold-bar pos-gold-bar-under-nav" aria-hidden="true"></div>
         @yield('pos_top_categories')
         <div class="pos-gold-bar" aria-hidden="true"></div>
     </div>

@@ -201,6 +201,12 @@ class NavigationCatalog
                     (Route::has('setup.new') && config('new_setup.enabled'))
                         ? self::link('New Setup', 'NewSetup', 'create', ['icon' => 'bi-copy', 'route' => 'setup.new'])
                         : null,
+                    (Route::has('setup.index') && config('new_setup.enabled'))
+                        ? self::link('Refresh Design', 'Setup', 'index', ['icon' => 'bi-arrow-repeat', 'route' => 'setup.index'])
+                        : null,
+                    Route::has('setup.backup')
+                        ? self::link('Backup Project', 'Setup', 'index', ['icon' => 'bi-hdd', 'route' => 'setup.index'])
+                        : null,
                     self::link('Users', 'Users', 'index', ['icon' => 'bi-person-gear', 'route' => 'users.index']),
                     self::link('Branches', 'Branches', 'index', ['icon' => 'bi-building', 'route' => 'branches.index']),
                     self::link('Warehouse', 'Warehouses', 'index', ['icon' => 'bi-house-door', 'route' => 'warehouses.index']),

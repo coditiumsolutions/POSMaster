@@ -43,14 +43,14 @@
         <!-- Product / Barcode Selection -->
         <div class="pos-sale-pane pos-sale-pane--items {{ $barcodeMode ? 'pos-sale-panel--barcode-only' : '' }}" id="posItemsPane">
             <div class="card h-100">
-                <div class="card-body {{ $barcodeMode ? '' : 'pos-cash-catalog-body' }}">
+                <div class="card-body {{ $barcodeMode ? 'pos-barcode-catalog-body' : 'pos-cash-catalog-body' }}">
                     @if($barcodeMode)
-                        <div class="pos-barcode-center">
+                        <div class="pos-barcode-scan-bar">
                             <div class="pos-barcode-scan-wrap">
                                 <label class="form-label small text-muted mb-1" for="posBarcodeScan">Barcode</label>
                                 <input type="text"
                                        id="posBarcodeScan"
-                                       class="form-control form-control-sm pos-barcode-scan-input"
+                                       class="form-control pos-barcode-scan-input"
                                        placeholder="Scan barcode…"
                                        autocomplete="off"
                                        autofocus
@@ -61,7 +61,10 @@
                                 Keep this field focused. Scan to add. Same barcode waits 2 seconds before it can add again.
                             </p>
                         </div>
-                        {{-- Hidden catalog for barcode/code lookup — no item grid on this screen (POS_MT parity). --}}
+                        <div id="barcodeAddedCards" class="pos-product-cards pos-barcode-added-cards" aria-live="polite">
+                            <div class="pos-barcode-added-empty text-muted">Scan a barcode. Each added item appears here as a card with its picture.</div>
+                        </div>
+                        {{-- Hidden catalog for barcode/code lookup and card images. --}}
                         <div id="productsCatalog" class="d-none" aria-hidden="true">
                             @foreach($products as $product)
                             <div class="pos-product-row"
@@ -72,7 +75,13 @@
                                  data-price="{{ $product->sale_price }}"
                                  data-tax="{{ $product->tax_percent }}"
                                  data-discount="{{ $product->discount_percent }}"
-                                 data-stock="{{ ($stockByProduct ?? [])[$product->uid] ?? 0 }}"></div>
+                                 data-stock="{{ ($stockByProduct ?? [])[$product->uid] ?? 0 }}"
+                                 data-image="{{ \App\Support\ProductFoodImage::url(
+                                     $product->image_path,
+                                     $product->product_name,
+                                     optional($product->category)->category_name,
+                                     optional($product->category)->image_path
+                                 ) }}"></div>
                             @endforeach
                         </div>
                         @if($products->isEmpty())
@@ -257,6 +266,47 @@ function lookupProductStock(uid) {
     return 0;
 }
 
+function lookupProductImage(uid) {
+    var catalog = document.getElementById('productsCatalog');
+    var row = catalog
+        ? catalog.querySelector('.pos-product-row[data-uid="' + String(uid) + '"]')
+        : document.querySelector('[data-uid="' + String(uid) + '"][data-image]');
+    return row ? String(row.getAttribute('data-image') || '') : '';
+}
+
+function formatCardPrice(price) {
+    var n = Number(price) || 0;
+    return Math.abs(n - Math.round(n)) < 0.001
+        ? 'Rs: ' + Math.round(n).toLocaleString()
+        : 'Rs: ' + n.toFixed(2);
+}
+
+function renderBarcodeAddedCards() {
+    var wrap = document.getElementById('barcodeAddedCards');
+    if (!wrap) return;
+
+    if (!cart || !cart.length) {
+        wrap.innerHTML = '<div class="pos-barcode-added-empty text-muted">Scan a barcode. Each added item appears here as a card with its picture.</div>';
+        return;
+    }
+
+    var html = '';
+    for (var i = 0; i < cart.length; i++) {
+        var item = cart[i];
+        var image = item.image || lookupProductImage(item.uid);
+        html += '<div class="pos-item-card pos-barcode-added-card" data-index="' + i + '" data-uid="' + escapeHtml(item.uid) + '">'
+            + '<button type="button" class="pos-barcode-added-remove remove-item" data-index="' + i + '" aria-label="Remove ' + escapeHtml(item.name) + '">×</button>'
+            + '<button type="button" class="pos-barcode-added-hit" data-index="' + i + '" title="Add one more">'
+            + '<img class="pos-item-card-photo" src="' + escapeHtml(image) + '" alt="' + escapeHtml(item.name) + '">'
+            + '<span class="pos-barcode-added-qty">Qty ' + escapeHtml(formatCartQty(item.quantity)) + '</span>'
+            + '<span class="pos-item-card-name">' + escapeHtml(item.name) + '</span>'
+            + '<span class="pos-item-card-price">' + escapeHtml(formatCardPrice(item.price)) + '</span>'
+            + '</button>'
+            + '</div>';
+    }
+    wrap.innerHTML = html;
+}
+
 function resolveItemStock(item) {
     var raw = item && item.stock;
     var stock = parseFloat(raw);
@@ -310,6 +360,7 @@ function addProductToCart(product) {
             tax_percent: parseFloat(product.tax_percent) || 0,
             discount_percent: parseFloat(product.discount_percent) || 0,
             stock: stock,
+            image: product.image || lookupProductImage(product.uid),
             quantity: 1
         });
     }
@@ -625,7 +676,8 @@ $(document).ready(function() {
                 price: row.getAttribute('data-price'),
                 tax_percent: row.getAttribute('data-tax'),
                 discount_percent: row.getAttribute('data-discount'),
-                stock: row.getAttribute('data-stock')
+                stock: row.getAttribute('data-stock'),
+                image: row.getAttribute('data-image')
             });
             showAlert('success', 'Added: ' + (row.getAttribute('data-name') || code));
             return true;
@@ -738,6 +790,16 @@ $(document).ready(function() {
 
         focusBarcodeScan();
     }
+
+    $(document).on('click', '.pos-barcode-added-hit', function() {
+        const index = $(this).data('index');
+        if (!cart[index]) return;
+        clearLockedTotal(cart[index]);
+        cart[index].quantity = roundCartQty(cart[index].quantity + 1);
+        updateCart();
+        const scan = document.getElementById('posBarcodeScan');
+        if (scan) { scan.focus(); scan.select(); }
+    });
 });
 
 function formatCartPrice(price) {
@@ -832,6 +894,7 @@ function updateCart() {
         $('#totalDisplay').text('Rs. 0.00');
         refreshChangeAmount();
         updateRemainingQtyDisplay();
+        renderBarcodeAddedCards();
         return;
     }
 
@@ -895,6 +958,7 @@ function updateCart() {
     $('#totalDisplay').text('Rs. ' + netTotal.toFixed(2));
     refreshChangeAmount();
     updateRemainingQtyDisplay();
+    renderBarcodeAddedCards();
 }
 </script>
 @endpush

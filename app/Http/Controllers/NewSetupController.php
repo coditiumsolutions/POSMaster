@@ -23,9 +23,6 @@ class NewSetupController extends Controller
             'defaultAdminUsername' => (string) config('new_setup.default_admin_username'),
             'defaultAdminPassword' => (string) config('new_setup.default_admin_password'),
             'result' => session('new_setup_result'),
-            'refreshResult' => session('new_setup_refresh_result'),
-            'refreshTargets' => $service->listRefreshableProjects(),
-            'refreshListWarning' => $service->refreshListWarning(),
             // Master always shows token management (add or replace)
             'showHostingerTokenForm' => true,
             'hostingerTokenSaved' => !$service->needsHostingerApiToken(),
@@ -127,7 +124,8 @@ class NewSetupController extends Controller
         }
 
         return redirect()
-            ->route('setup.new')
+            ->route('setup.index')
+            ->withFragment('refresh-design')
             ->with('new_setup_refresh_result', $result)
             ->with('success', 'Project code refreshed from master. Database, connection string, and images were left unchanged.');
     }
