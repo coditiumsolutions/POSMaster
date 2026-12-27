@@ -102,11 +102,15 @@ class POSController extends Controller
             ->orderBy('category_name')
             ->get();
 
-        // Cash POS always settles as Cash / Walk-in (no customer or payment dropdowns).
-        $cashPaymentMethod = PaymentMethod::where('is_active', true)
-            ->whereRaw('LOWER(payment_method_name) = ?', ['cash'])
-            ->orderBy('uid')
-            ->first()
+        // Cash POS is Walk-in; cashier picks tender (Cash default) at Complete Sale.
+        $posPaymentMethods = PaymentMethod::posTenders();
+        $cashPaymentMethod = $posPaymentMethods->first(
+            fn ($method) => strcasecmp((string) $method->payment_method_name, 'Cash') === 0
+        ) ?? $posPaymentMethods->first()
+            ?? PaymentMethod::where('is_active', true)
+                ->whereRaw('LOWER(payment_method_name) = ?', ['cash'])
+                ->orderBy('uid')
+                ->first()
             ?? PaymentMethod::where('is_active', true)->orderBy('uid')->first();
 
         return [
@@ -114,6 +118,7 @@ class POSController extends Controller
             'categories' => $categories,
             'stockByProduct' => $stockByProduct,
             'cashPaymentMethodUid' => $cashPaymentMethod?->uid,
+            'posPaymentMethods' => $posPaymentMethods,
             'pageTitle' => $pageTitle,
             'enableBarcodeScan' => $enableBarcodeScan,
             'currentBranchName' => $branchName,
@@ -175,7 +180,7 @@ class POSController extends Controller
             'payment_method_uid' => [
                 $isCredit ? 'nullable' : 'required',
                 'integer',
-                'exists:payment_methods,uid',
+                Rule::exists('payment_methods', 'uid')->where(fn ($q) => $q->where('is_active', true)),
             ],
             'items' => 'required|array|min:1',
             'items.*.product_uid' => 'required|integer|exists:products,uid',

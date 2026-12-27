@@ -61,6 +61,9 @@ class DatabaseSeeder extends Seeder
         // Create payment methods
         $paymentMethods = [
             ['payment_method_name' => 'Cash', 'is_active' => true],
+            ['payment_method_name' => 'EasyPaisa', 'is_active' => true],
+            ['payment_method_name' => 'JazzCash', 'is_active' => true],
+            ['payment_method_name' => 'UPaisa', 'is_active' => true],
             ['payment_method_name' => 'Credit Card', 'is_active' => true],
             ['payment_method_name' => 'Debit Card', 'is_active' => true],
             ['payment_method_name' => 'Bank Transfer', 'is_active' => true],

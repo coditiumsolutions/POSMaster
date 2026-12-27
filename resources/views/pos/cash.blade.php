@@ -194,6 +194,18 @@
 
                     <div class="pos-pay-fields">
                         <div class="pos-pay-row">
+                            <label class="pos-pay-label" for="paymentMethodUid">Payment</label>
+                            <select id="paymentMethodUid" class="form-select form-select-sm pos-pay-select" aria-label="Payment method">
+                                @forelse(($posPaymentMethods ?? []) as $method)
+                                    <option value="{{ $method->uid }}" @selected((int) $method->uid === (int) $cashPaymentMethodUid)>
+                                        {{ $method->payment_method_name }}
+                                    </option>
+                                @empty
+                                    <option value="{{ $cashPaymentMethodUid }}">Cash</option>
+                                @endforelse
+                            </select>
+                        </div>
+                        <div class="pos-pay-row">
                             <label class="pos-pay-label" for="discountAmount">Discount</label>
                             <input type="number" id="discountAmount" class="form-control form-control-sm bg-light text-end pos-pay-input" value="0.00"
                                    step="0.01" min="0" readonly tabindex="-1" aria-readonly="true">
@@ -573,8 +585,9 @@ $(document).ready(function() {
             return;
         }
 
-        if (!cashPaymentMethodUid) {
-            alert('Cash payment method is not configured.');
+        const paymentMethodUid = parseInt($('#paymentMethodUid').val(), 10) || cashPaymentMethodUid;
+        if (!paymentMethodUid) {
+            alert('Select a payment method.');
             return;
         }
 
@@ -585,7 +598,7 @@ $(document).ready(function() {
 
         const saleData = {
             customer_uid: null,
-            payment_method_uid: cashPaymentMethodUid,
+            payment_method_uid: paymentMethodUid,
             items: cart.map(item => saleItemPayload(item)),
             sub_total: subtotal,
             discount_amount: discount,
@@ -612,6 +625,9 @@ $(document).ready(function() {
                     $('#changeAmount').text('Rs. 0.00');
                     $('#changeAmountInput').val('Rs. 0.00');
                     $('#discountAmount').val('0.00');
+                    if (cashPaymentMethodUid) {
+                        $('#paymentMethodUid').val(String(cashPaymentMethodUid));
+                    }
                     if (confirm('Print invoice?')) {
                         window.open('{{ url("pos/print-invoice") }}/' + response.invoice_uid, '_blank');
                     }

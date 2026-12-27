@@ -1116,6 +1116,20 @@ a.pos-nav-link:hover { background: rgba(255, 255, 255, 0.06); color: #fff; text-
   text-align: right;
 }
 
+.pos-pay-select.form-select-sm {
+  flex: 0 0 auto;
+  width: 9.25rem;
+  max-width: 55%;
+  height: 1.55rem;
+  min-height: 1.55rem;
+  margin-left: auto;
+  padding: 0.05rem 1.6rem 0.05rem 0.4rem;
+  font-size: 0.8rem;
+  line-height: 1.15;
+  font-weight: 600;
+  text-align: left;
+}
+
 .pos-remaining-qty {
   margin-top: 0.45rem;
   width: 100%;
