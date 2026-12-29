@@ -20,12 +20,23 @@ class PaymentMethod extends Model
         'is_active' => 'boolean',
     ];
 
-    /** Tender types shown on Cash / Barcode POS. Cash stays first as the default. */
-    public const POS_TENDER_NAMES = ['Cash', 'EasyPaisa', 'JazzCash', 'UPaisa'];
+    /** Fallback tender types when Config.paymentmethod is empty. Cash stays first. */
+    public const POS_TENDER_NAMES = ['Cash', 'EasyPaisa', 'JazzCash', 'UPaisa', 'Bank'];
+
+    /**
+     * @return list<string>
+     */
+    public static function configuredTenderNames(): array
+    {
+        ConfigEntry::ensureReady();
+        $names = ConfigEntry::listValues('paymentmethod');
+
+        return $names !== [] ? $names : self::POS_TENDER_NAMES;
+    }
 
     public static function ensurePosTenders(): void
     {
-        foreach (self::POS_TENDER_NAMES as $name) {
+        foreach (self::configuredTenderNames() as $name) {
             $row = self::query()
                 ->whereRaw('LOWER(payment_method_name) = ?', [mb_strtolower($name)])
                 ->orderBy('uid')
@@ -57,13 +68,18 @@ class PaymentMethod extends Model
             Log::warning('Could not ensure POS payment methods: '.$e->getMessage());
         }
 
-        $order = array_map('mb_strtolower', self::POS_TENDER_NAMES);
+        $names = self::configuredTenderNames();
+        $order = array_map('mb_strtolower', $names);
 
         return self::query()
             ->where('is_active', true)
+            ->orderBy('uid')
             ->get()
             ->filter(function (self $method) use ($order) {
                 return in_array(mb_strtolower((string) $method->payment_method_name), $order, true);
+            })
+            ->unique(function (self $method) {
+                return mb_strtolower((string) $method->payment_method_name);
             })
             ->sortBy(function (self $method) use ($order) {
                 return array_search(mb_strtolower((string) $method->payment_method_name), $order, true);

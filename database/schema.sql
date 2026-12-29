@@ -526,6 +526,15 @@ CREATE TABLE IF NOT EXISTS `customer_monthly_supply_overrides` (
   KEY `idx_override_date_customer` (`override_date`,`customer_uid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Config Table
+CREATE TABLE IF NOT EXISTS `Config` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `configkey` varchar(100) NOT NULL,
+  `configvalue` text,
+  PRIMARY KEY (`configkey`),
+  UNIQUE KEY `config_id_unique` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Configurations Table
 CREATE TABLE IF NOT EXISTS `configurations` (
   `uid` int unsigned NOT NULL AUTO_INCREMENT,

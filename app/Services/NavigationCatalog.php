@@ -88,6 +88,7 @@ class NavigationCatalog
                 'links' => [
                     self::link('Sale Invoices', 'Billing', 'invoices', ['icon' => 'bi-file-earmark-text', 'route' => 'billing.invoices']),
                     self::link('Collections', 'Billing', 'collections', ['icon' => 'bi-cash-coin', 'route' => 'billing.collections']),
+                    self::link('Payment Report', 'Reports', 'payments', ['icon' => 'bi-credit-card', 'route' => 'reports.payments']),
                     self::link('Monthly Bills', 'Billing', 'monthlyBills', ['icon' => 'bi-receipt-cutoff', 'route' => 'billing.monthly-bills']),
                     self::link('Add Balance', 'Billing', 'addBalance', ['icon' => 'bi-wallet2', 'route' => 'billing.add-balance']),
                 ],
@@ -159,7 +160,6 @@ class NavigationCatalog
                 'links' => [
                     self::link('Sales Item', 'Reports', 'salesItems', ['icon' => 'bi-basket', 'route' => 'reports.sales-items']),
                     self::link('Daily Report', 'Reports', 'daily', ['icon' => 'bi-calendar-day', 'route' => 'reports.daily']),
-                    self::link('Payment Report', 'Reports', 'payments', ['icon' => 'bi-credit-card', 'route' => 'reports.payments']),
                     self::link('Vendor Payments', 'Reports', 'vendorPayments', ['icon' => 'bi-wallet2', 'route' => 'reports.vendor-payments']),
                     self::link('Terminal Report', 'Reports', 'terminal', ['icon' => 'bi-display', 'route' => 'reports.terminal']),
                     self::link('Financial Report', 'Reports', 'financial', ['icon' => 'bi-cash-stack', 'route' => 'reports.financial']),
@@ -210,6 +210,9 @@ class NavigationCatalog
                     self::link('Users', 'Users', 'index', ['icon' => 'bi-person-gear', 'route' => 'users.index']),
                     self::link('Branches', 'Branches', 'index', ['icon' => 'bi-building', 'route' => 'branches.index']),
                     self::link('Warehouse', 'Warehouses', 'index', ['icon' => 'bi-house-door', 'route' => 'warehouses.index']),
+                    Route::has('config.index')
+                        ? self::link('Config', 'Config', 'index', ['icon' => 'bi-sliders', 'route' => 'config.index'])
+                        : null,
                     Route::has('configurations.index')
                         ? self::link('Configs', 'Configurations', 'index', ['icon' => 'bi-sliders', 'route' => 'configurations.index'])
                         : null,
@@ -265,6 +268,7 @@ class NavigationCatalog
             ['name' => 'Users', 'icon' => 'bi-person-gear', 'route' => 'users.index', 'controller' => 'Users'],
             ['name' => 'Branches', 'icon' => 'bi-building', 'route' => 'branches.index', 'controller' => 'Branches'],
             ['name' => 'Warehouses', 'icon' => 'bi-house-door', 'route' => 'warehouses.index', 'controller' => 'Warehouses'],
+            ['name' => 'Config', 'icon' => 'bi-sliders', 'route' => 'config.index', 'controller' => 'Config'],
             ['name' => 'Configs', 'icon' => 'bi-sliders', 'route' => 'configurations.index', 'controller' => 'Configurations'],
             ['name' => 'Audit Logs', 'icon' => 'bi-journal-text', 'route' => 'audit-logs.index', 'controller' => 'AuditLogs'],
         ];
@@ -305,6 +309,7 @@ class NavigationCatalog
             'branches' => 'Setup',
             'warehouses' => 'Setup',
             'configurations' => 'Setup',
+            'config' => 'Setup',
             'audit-logs' => 'Setup',
         ];
         if (isset($map[$key]) && isset($nested[$map[$key]])) {
@@ -348,7 +353,7 @@ class NavigationCatalog
         if (str_starts_with($name, 'sales-returns.') || str_starts_with($name, 'wastage.') || str_starts_with($name, 'stock-adjustments.')) {
             return 'Adjustments';
         }
-        if (str_starts_with($name, 'billing.')) {
+        if (str_starts_with($name, 'billing.') || $name === 'reports.payments') {
             return 'Billing';
         }
         if (str_starts_with($name, 'vendors.') || str_starts_with($name, 'vendor-payments.')) {
@@ -363,7 +368,7 @@ class NavigationCatalog
         if (str_starts_with($name, 'sales-invoices.')) {
             return 'SalesInvoice';
         }
-        if (str_starts_with($name, 'reports.')) {
+        if (str_starts_with($name, 'reports.') && $name !== 'reports.payments') {
             return 'Reports';
         }
         if (str_starts_with($name, 'inventories.')) {
@@ -396,12 +401,14 @@ class NavigationCatalog
             || str_starts_with($name, 'branches.')
             || str_starts_with($name, 'warehouses.')
             || str_starts_with($name, 'configurations.')
+            || str_starts_with($name, 'config.')
             || str_starts_with($name, 'audit-logs.');
     }
 
     /**
      * Resolve which sidebar area to show.
      * - Products / Reports / Employees / Setup pages always use their own sidebars.
+     * - Payment Report uses the Billing sidebar.
      * - While All Modules is selected, keep the All Modules module list.
      */
     public static function resolveCurrentKey(): string
@@ -419,6 +426,10 @@ class NavigationCatalog
 
         if (str_starts_with($routeName, 'vendors.') || str_starts_with($routeName, 'vendor-payments.')) {
             return 'Vendors';
+        }
+
+        if ($routeName === 'reports.payments') {
+            return 'Billing';
         }
 
         if (str_starts_with($routeName, 'reports.')) {

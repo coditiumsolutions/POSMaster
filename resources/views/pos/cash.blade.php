@@ -194,8 +194,8 @@
 
                     <div class="pos-pay-fields">
                         <div class="pos-pay-row">
-                            <label class="pos-pay-label" for="paymentMethodUid">Payment</label>
-                            <select id="paymentMethodUid" class="form-select form-select-sm pos-pay-select" aria-label="Payment method">
+                            <label class="pos-pay-label" for="paymentMethodUid">Payment Type</label>
+                            <select id="paymentMethodUid" class="form-select form-select-sm pos-pay-select" aria-label="Payment Type">
                                 @forelse(($posPaymentMethods ?? []) as $method)
                                     <option value="{{ $method->uid }}" @selected((int) $method->uid === (int) $cashPaymentMethodUid)>
                                         {{ $method->payment_method_name }}
@@ -278,6 +278,19 @@ function lookupProductStock(uid) {
     return 0;
 }
 
+function applyPosStock(stockMap) {
+    if (!stockMap) return;
+    Object.keys(stockMap).forEach(function (uid) {
+        var stock = parseFloat(stockMap[uid]);
+        if (!isFinite(stock)) return;
+        document.querySelectorAll('[data-uid="' + String(uid) + '"]').forEach(function (node) {
+            if (node.hasAttribute('data-stock')) {
+                node.setAttribute('data-stock', String(stock));
+            }
+        });
+    });
+}
+
 function lookupProductImage(uid) {
     var catalog = document.getElementById('productsCatalog');
     var row = catalog
@@ -338,7 +351,8 @@ function updateRemainingQtyDisplay() {
     var html = '';
     for (var i = 0; i < cart.length; i++) {
         var item = cart[i];
-        var stock = resolveItemStock(item);
+        var stock = lookupProductStock(item.uid);
+        if (!isFinite(stock)) stock = resolveItemStock(item);
         var inCart = parseFloat(item.quantity);
         if (!isFinite(inCart)) inCart = 0;
         var remaining = stock - inCart;
@@ -353,10 +367,12 @@ function updateRemainingQtyDisplay() {
 }
 
 function addProductToCart(product) {
-    var stockAttr = product && product.stock;
-    var stock = parseFloat(stockAttr);
+    var stock = lookupProductStock(product && product.uid);
     if (!isFinite(stock)) {
-        stock = lookupProductStock(product && product.uid);
+        stock = parseFloat(product && product.stock);
+    }
+    if (!isFinite(stock)) {
+        stock = 0;
     }
     var existingIndex = cart.findIndex(function (item) {
         return String(item.uid) === String(product.uid);
@@ -587,7 +603,7 @@ $(document).ready(function() {
 
         const paymentMethodUid = parseInt($('#paymentMethodUid').val(), 10) || cashPaymentMethodUid;
         if (!paymentMethodUid) {
-            alert('Select a payment method.');
+            alert('Select a payment type.');
             return;
         }
 
@@ -619,6 +635,7 @@ $(document).ready(function() {
             success: function(response) {
                 if (response.success) {
                     alert('Sale completed successfully! Invoice: ' + response.invoice_no);
+                    applyPosStock(response.stock);
                     cart = [];
                     updateCart();
                     $('#customerGivenAmount').val('');

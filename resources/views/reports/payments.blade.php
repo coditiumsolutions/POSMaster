@@ -42,11 +42,12 @@
             <div class="col-md-3"><div class="border rounded bg-white p-2">Balance<br><strong>Rs. {{ number_format($accountSummary['balance'], 2) }}</strong></div></div>
         </div>
     @else
+        <h2 class="h6 text-muted mb-2">Received by Payment Type</h2>
         <div class="row g-2 mb-3">
             @forelse($byMethod as $method => $stats)
                 <div class="col-md-3">
                     <div class="border rounded bg-white p-2">
-                        {{ $method }}<br>
+                        {{ $method }} = {{ number_format($stats['amount'], 0) }}<br>
                         <strong>Rs. {{ number_format($stats['amount'], 2) }}</strong>
                         <div class="small text-muted">{{ $stats['count'] }} payments</div>
                     </div>
@@ -54,6 +55,28 @@
             @empty
                 <div class="col-12 text-muted">No payments in range</div>
             @endforelse
+        </div>
+        <div class="table-responsive bg-white border rounded mb-3">
+            <table class="table table-sm mb-0">
+                <thead>
+                    <tr>
+                        <th>Payment Type</th>
+                        <th class="text-end">Received</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($byMethod as $method => $stats)
+                        <tr>
+                            <td>{{ $method }}</td>
+                            <td class="text-end">Rs. {{ number_format($stats['amount'], 2) }}</td>
+                        </tr>
+                    @endforeach
+                    <tr>
+                        <th>Total</th>
+                        <th class="text-end">Rs. {{ number_format(collect($byMethod)->sum('amount'), 2) }}</th>
+                    </tr>
+                </tbody>
+            </table>
         </div>
     @endif
 

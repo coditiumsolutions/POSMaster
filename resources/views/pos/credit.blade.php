@@ -263,6 +263,19 @@ function lookupProductStock(uid) {
     return 0;
 }
 
+function applyPosStock(stockMap) {
+    if (!stockMap) return;
+    Object.keys(stockMap).forEach(function (uid) {
+        var stock = parseFloat(stockMap[uid]);
+        if (!isFinite(stock)) return;
+        document.querySelectorAll('[data-uid="' + String(uid) + '"]').forEach(function (node) {
+            if (node.hasAttribute('data-stock')) {
+                node.setAttribute('data-stock', String(stock));
+            }
+        });
+    });
+}
+
 function resolveItemStock(item) {
     var raw = item && item.stock;
     var stock = parseFloat(raw);
@@ -282,7 +295,8 @@ function updateRemainingQtyDisplay() {
     var html = '';
     for (var i = 0; i < cart.length; i++) {
         var item = cart[i];
-        var stock = resolveItemStock(item);
+        var stock = lookupProductStock(item.uid);
+        if (!isFinite(stock)) stock = resolveItemStock(item);
         var inCart = parseFloat(item.quantity);
         if (!isFinite(inCart)) inCart = 0;
         var remaining = stock - inCart;
@@ -302,10 +316,12 @@ function addProductToCart(product) {
         return;
     }
 
-    var stockAttr = product && product.stock;
-    var stock = parseFloat(stockAttr);
+    var stock = lookupProductStock(product && product.uid);
     if (!isFinite(stock)) {
-        stock = lookupProductStock(product && product.uid);
+        stock = parseFloat(product && product.stock);
+    }
+    if (!isFinite(stock)) {
+        stock = 0;
     }
     var existingIndex = cart.findIndex(function (item) {
         return String(item.uid) === String(product.uid);
@@ -584,6 +600,7 @@ $(document).ready(function() {
             success: function(response) {
                 if (response.success) {
                     alert('Credit sale completed! Invoice: ' + response.invoice_no);
+                    applyPosStock(response.stock);
                     cart = [];
                     updateCart();
                     $('#discountAmount').val('0.00');

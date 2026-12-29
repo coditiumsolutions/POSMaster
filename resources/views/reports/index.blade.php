@@ -9,7 +9,7 @@
         @foreach([
             ['route' => 'reports.sales-items', 'icon' => 'bi-basket', 'title' => 'Sales Item', 'text' => 'Sold items by invoice and product.'],
             ['route' => 'reports.daily', 'icon' => 'bi-calendar-day', 'title' => 'Daily Report', 'text' => 'Day-wise sales and collections.'],
-            ['route' => 'reports.payments', 'icon' => 'bi-credit-card', 'title' => 'Payment Report', 'text' => 'Payments by method and invoice.'],
+            ['route' => 'reports.payments', 'icon' => 'bi-credit-card', 'title' => 'Payment Report', 'text' => 'Amount received by payment type.'],
             ['route' => 'reports.vendor-payments', 'icon' => 'bi-wallet2', 'title' => 'Vendor Payments', 'text' => 'Payments made to vendors.'],
             ['route' => 'reports.terminal', 'icon' => 'bi-display', 'title' => 'Terminal Report', 'text' => 'Sales grouped by terminal.'],
             ['route' => 'reports.financial', 'icon' => 'bi-cash-stack', 'title' => 'Financial Report', 'text' => 'Sales, purchases, expenses summary.'],

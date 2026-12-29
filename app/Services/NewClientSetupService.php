@@ -2414,7 +2414,7 @@ if ($has('terminals')) {
 }
 if ($has('payment_methods')) {
     $stmt = $pdo->prepare('INSERT INTO payment_methods (payment_method_name, is_active) VALUES (?, 1)');
-    foreach (['Cash', 'EasyPaisa', 'JazzCash', 'UPaisa', 'Credit Card', 'Bank Transfer', 'Mobile Payment'] as $method) {
+    foreach (['Cash', 'EasyPaisa', 'JazzCash', 'UPaisa', 'Bank', 'Credit Card', 'Bank Transfer', 'Mobile Payment'] as $method) {
         $stmt->execute([$method]);
     }
 }
@@ -2506,7 +2506,7 @@ PHP;
         }
 
         if ($has('payment_methods')) {
-            foreach (['Cash', 'EasyPaisa', 'JazzCash', 'UPaisa', 'Credit Card', 'Bank Transfer', 'Mobile Payment'] as $method) {
+            foreach (['Cash', 'EasyPaisa', 'JazzCash', 'UPaisa', 'Bank', 'Credit Card', 'Bank Transfer', 'Mobile Payment'] as $method) {
                 $stmt = $pdo->prepare('INSERT INTO payment_methods (payment_method_name, is_active) VALUES (?, 1)');
                 $stmt->execute([$method]);
             }
@@ -3016,7 +3016,7 @@ PHP;
         }
 
         if ($has('payment_methods')) {
-            foreach (['Cash', 'EasyPaisa', 'JazzCash', 'UPaisa', 'Credit Card', 'Bank Transfer', 'Mobile Payment'] as $method) {
+            foreach (['Cash', 'EasyPaisa', 'JazzCash', 'UPaisa', 'Bank', 'Credit Card', 'Bank Transfer', 'Mobile Payment'] as $method) {
                 $stmt = $pdo->prepare('INSERT INTO payment_methods (payment_method_name, is_active) VALUES (?, 1)');
                 $stmt->execute([$method]);
             }

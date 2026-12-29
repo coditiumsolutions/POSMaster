@@ -27,6 +27,7 @@ use App\Http\Controllers\MonthlySupplyController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\YogurtProductionController;
 use App\Http\Controllers\ConfigurationsController;
+use App\Http\Controllers\ConfigController;
 use App\Http\Controllers\AuditLogsController;
 use App\Http\Controllers\NavController;
 use App\Http\Controllers\ModulesController;
@@ -228,6 +229,13 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/calculate-yield', [YogurtProductionController::class, 'calculateYield'])->name('calculate-yield');
     });
     
+    // Config key/value table (Admin only)
+    Route::prefix('config')->name('config.')->group(function () {
+        Route::get('/', [ConfigController::class, 'index'])->name('index');
+        Route::post('/', [ConfigController::class, 'store'])->name('store');
+        Route::delete('/{configkey}', [ConfigController::class, 'destroy'])->name('destroy');
+    });
+
     // Configurations (Admin only)
     Route::prefix('configurations')->name('configurations.')->group(function () {
         Route::get('/', [ConfigurationsController::class, 'index'])->name('index');

@@ -288,6 +288,12 @@ class POSController extends Controller
                 $this->updateInventory($item['product_uid'], -$quantity, $invoiceNo, $branchUid);
             }
 
+            $updatedStock = [];
+            foreach (collect($validated['items'])->pluck('product_uid')->unique() as $productUid) {
+                $inventory = Inventory::findForProductBranch((int) $productUid, (int) $branchUid);
+                $updatedStock[(int) $productUid] = (float) ($inventory?->quantity_available ?? $inventory?->quantity_in_stock ?? 0);
+            }
+
             DB::commit();
 
             return response()->json([
@@ -295,6 +301,7 @@ class POSController extends Controller
                 'invoice_uid' => $invoice->uid,
                 'invoice_no' => $invoice->invoice_no,
                 'message' => 'Sale completed successfully!',
+                'stock' => $updatedStock,
             ]);
 
         } catch (\Exception $e) {

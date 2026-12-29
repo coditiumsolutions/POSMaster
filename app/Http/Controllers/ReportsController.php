@@ -3,6 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Branch;
+use App\Models\ConfigEntry;
+use App\Models\CustomerPayment;
+use App\Models\PaymentMethod;
 use App\Models\SalesInvoice;
 use App\Models\PurchaseInvoice;
 use App\Models\Expense;
@@ -183,11 +186,36 @@ class ReportsController extends Controller
             'balance' => (float) $summaryRows->sum('balance_amount'),
         ];
 
-        $byMethod = $summaryRows->groupBy(fn ($r) => optional($r->paymentMethod)->payment_method_name ?: ($isAccountType ? 'On Account' : 'Unknown'))
-            ->map(fn ($group) => [
-                'count' => $group->count(),
-                'amount' => (float) $group->sum($isAccountType ? 'net_amount' : 'paid_amount'),
-            ]);
+        $byMethod = collect();
+        if (!$isAccountType) {
+            foreach (PaymentMethod::configuredTenderNames() as $name) {
+                $byMethod[$name] = ['count' => 0, 'amount' => 0.0];
+            }
+        }
+
+        $invoiceGroups = $summaryRows->groupBy(fn ($r) => optional($r->paymentMethod)->payment_method_name ?: ($isAccountType ? 'On Account' : 'Unknown'));
+        foreach ($invoiceGroups as $method => $group) {
+            $label = ConfigEntry::prettyLabel((string) $method);
+            $current = $byMethod[$label] ?? ['count' => 0, 'amount' => 0.0];
+            $current['count'] += $group->count();
+            $current['amount'] += (float) $group->sum($isAccountType ? 'net_amount' : 'paid_amount');
+            $byMethod[$label] = $current;
+        }
+
+        if (!$isAccountType && Schema::hasTable('customer_payments')) {
+            $customerPayments = CustomerPayment::query()
+                ->whereDate('payment_date', '>=', $dateFrom)
+                ->whereDate('payment_date', '<=', $dateTo)
+                ->get(['amount', 'payment_mode']);
+
+            foreach ($customerPayments as $payment) {
+                $label = ConfigEntry::prettyLabel(trim((string) ($payment->payment_mode ?: 'Cash')) ?: 'Cash');
+                $current = $byMethod[$label] ?? ['count' => 0, 'amount' => 0.0];
+                $current['count']++;
+                $current['amount'] += (float) $payment->amount;
+                $byMethod[$label] = $current;
+            }
+        }
 
         $rows = $query->orderByDesc('invoice_date')
             ->orderByDesc('uid')
