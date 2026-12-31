@@ -22,8 +22,12 @@ echo.
 echo  POSMaster Offline Installer
 echo  ---------------------------
 echo  Copies the app to %%USERPROFILE%%\POSMaster-Offline-^<site^>
-echo  configures Online + Offline database settings, starts XAMPP MySQL,
-echo  and optionally launches the local server.
+echo  restores the shop database if offline-data.sql is included,
+echo  starts XAMPP MySQL, and optionally launches the local server.
+echo  After this install, the PC can run without internet.
+echo.
+echo  If this folder is missing files, unzip again with Extract-Offline.bat.
+echo  Do not use Windows Extract All for the large installer zip.
 echo.
 echo  Running from:
 echo    %CD%
@@ -38,6 +42,21 @@ if errorlevel 1 (
 )
 
 set "PS1=%CD%\scripts\install-offline.ps1"
+
+if not exist "%CD%\artisan" (
+  echo ERROR: artisan is missing. This unzipped folder is incomplete.
+  echo Run Extract-Offline.bat on the installer zip, then try again.
+  pause
+  popd
+  exit /b 1
+)
+if not exist "%CD%\vendor\autoload.php" (
+  echo ERROR: vendor is missing. This unzipped folder is incomplete.
+  echo Run Extract-Offline.bat on the installer zip, then try again.
+  pause
+  popd
+  exit /b 1
+)
 
 if not exist "%PS1%" (
   echo Looking for scripts\install-offline.ps1 ...

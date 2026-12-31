@@ -608,6 +608,7 @@ tar -C "\$DOMAIN_ROOT" -czf "\$TMP/files.tar.gz" \\
   --exclude='./storage/framework/cache' \\
   --exclude='./storage/framework/sessions' \\
   --exclude='./storage/framework/views' \\
+  --exclude='./storage/app/project-backups' \\
   .
 test -s "\$TMP/database.sql"
 test -s "\$TMP/files.tar.gz"
@@ -706,6 +707,10 @@ How to create a new local copy from this backup
    DB_USERNAME and DB_PASSWORD to the local MySQL login
 5. From the new folder run: php artisan serve --host=127.0.0.1 --port=8010
 6. Open that address and log in with a user from the backed-up database.
+
+To install this shop on a PC with XAMPP, prefer Connection-Mode -> Download Offline Installer
+while logged into the same online shop. After Install-Offline.bat, run Start-Offline.bat
+and open the URL printed in that window. That URL is also saved in LOCAL-URL.txt.
 
 The files folder already includes vendor, uploads, and images, so Composer is not required for a local copy.
 Keep this backup private. It contains the site .env and database.

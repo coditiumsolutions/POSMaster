@@ -36,7 +36,11 @@ class ConnectionMode
         }
 
         try {
-            $decoded = json_decode((string) File::get($path), true);
+            $raw = (string) File::get($path);
+            if (str_starts_with($raw, "\xEF\xBB\xBF")) {
+                $raw = substr($raw, 3);
+            }
+            $decoded = json_decode($raw, true);
             if (!is_array($decoded)) {
                 return $defaults;
             }

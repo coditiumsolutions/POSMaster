@@ -55,6 +55,72 @@ function Test-TcpPort([string]$HostName, [int]$PortNumber, [int]$TimeoutMs = 800
     return $false
 }
 
+function Get-FreeListenPort([int]$StartPort) {
+    for ($candidate = $StartPort; $candidate -le ($StartPort + 99); $candidate++) {
+        if (-not (Test-TcpPort '127.0.0.1' $candidate 400)) {
+            return $candidate
+        }
+    }
+    throw "No free local port found from $StartPort to $($StartPort + 99)."
+}
+
+function Get-PortFromLocalUrlFile([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return 0 }
+    $raw = (Read-TextNoBom $Path).Trim()
+    if ($raw -match ':(\d+)\s*$') { return [int]$Matches[1] }
+    return 0
+}
+
+function Get-SiteKeyFromText([string]$Value) {
+    $text = ([string]$Value).Trim().ToLower()
+    if ($text -eq '') { return '' }
+    if ($text -match '^https?://') {
+        try {
+            $hostName = ([Uri]$text).Host.ToLower()
+            if ($hostName -and $hostName -notin @('127.0.0.1', 'localhost', '::1')) {
+                $first = ($hostName.Split('.')[0] -replace '[^a-z0-9]+', '')
+                if ($first -and $first -ne 'www') { return $first }
+            }
+        } catch {}
+    }
+    $text = $text -replace '^u\d+_', ''
+    $text = $text -replace '^pos_', ''
+    $text = $text -replace '_local$', ''
+    $text = $text -replace '[^a-z0-9]+', ''
+    return $text
+}
+
+function Get-LocalDbNameForSite([string]$SiteKey) {
+    $safe = ($SiteKey -replace '[^a-z0-9]+', '').ToLower()
+    if ([string]::IsNullOrWhiteSpace($safe) -or $safe -eq 'site') { return 'posmaster_local' }
+    return "pos_$safe"
+}
+
+function Import-MysqlDump([string]$MysqlExe, [string]$Database, [string]$DumpPath) {
+    $importPath = $DumpPath
+    $first = ''
+    try { $first = (Get-Content -LiteralPath $DumpPath -TotalCount 1 -ErrorAction Stop) } catch { $first = '' }
+    $tempDump = $null
+    if ($first -like '*sandbox mode*') {
+        $tempDump = Join-Path $env:TEMP ('posmaster-dump-' + [guid]::NewGuid().ToString('N') + '.sql')
+        $lines = [System.IO.File]::ReadAllLines($DumpPath)
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllLines($tempDump, $lines[1..($lines.Length - 1)], $utf8)
+        $importPath = $tempDump
+    }
+    try {
+        $importCmd = "`"$MysqlExe`" --default-character-set=utf8mb4 -u root `"$Database`""
+        cmd.exe /c "$importCmd < `"$importPath`""
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not restore $DumpPath into $Database. Check XAMPP MySQL and try again."
+        }
+    } finally {
+        if ($tempDump -and (Test-Path -LiteralPath $tempDump)) {
+            Remove-Item -LiteralPath $tempDump -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Get-EnvMap([string]$Path) {
     $map = @{}
     if (-not (Test-Path $Path)) { return $map }
@@ -73,24 +139,115 @@ function Get-EnvMap([string]$Path) {
     return $map
 }
 
+function Write-Utf8NoBom([string]$Path, [string]$Content) {
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($Path, $Content, $utf8)
+}
+
+function Read-TextNoBom([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return '' }
+    $content = [System.IO.File]::ReadAllText($Path)
+    if ($content.Length -gt 0 -and [int][char]$content[0] -eq 0xFEFF) {
+        $content = $content.Substring(1)
+    }
+    return $content
+}
+
+function Repair-EnvFile([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $content = Read-TextNoBom $Path
+    $lines = $content -split "`r?`n", -1
+    $fixed = foreach ($line in $lines) {
+        if ($line -match '^\s*#' -or $line -notmatch '=') {
+            $line
+            continue
+        }
+        $idx = $line.IndexOf('=')
+        $key = $line.Substring(0, $idx)
+        $val = $line.Substring($idx + 1)
+        if ($val -match '[\\]') {
+            $val = $val -replace '\\', '/'
+        }
+        "$key=$val"
+    }
+    Write-Utf8NoBom $Path (($fixed -join "`r`n").TrimEnd() + "`r`n")
+}
+
+function Get-RequiredOfflineFiles {
+    return @(
+        'artisan',
+        'Install-Offline.bat',
+        'scripts\install-offline.ps1',
+        'vendor\autoload.php',
+        'vendor\composer\autoload_real.php',
+        'vendor\symfony\deprecation-contracts\function.php',
+        'vendor\laravel\framework\src\Illuminate\Foundation\Application.php'
+    )
+}
+
+function Get-MissingRequiredFiles([string]$Root) {
+    $missing = @()
+    foreach ($rel in (Get-RequiredOfflineFiles)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Root $rel))) {
+            $missing += $rel
+        }
+    }
+    return $missing
+}
+
+function Get-PackageFileCount([string]$Root) {
+    return @(Get-ChildItem -LiteralPath $Root -Recurse -File -ErrorAction SilentlyContinue).Count
+}
+
+function Assert-PackageComplete([string]$Root, [string]$Label) {
+    $missing = @(Get-MissingRequiredFiles $Root)
+    $manifestPath = Join-Path $Root 'package-manifest.json'
+    if (Test-Path -LiteralPath $manifestPath) {
+        try {
+            $manifest = (Read-TextNoBom $manifestPath) | ConvertFrom-Json
+            $expected = [int]$manifest.file_count
+            $actual = Get-PackageFileCount $Root
+            if ($expected -gt 0 -and $actual -lt $expected) {
+                $missing += "file count $actual is less than package-manifest $expected"
+            }
+        } catch {
+            Write-Warn "package-manifest.json could not be read: $($_.Exception.Message)"
+        }
+    }
+    if ($missing.Count -gt 0) {
+        throw @"
+$Label is incomplete:
+  $($missing -join "`n  ")
+Unzip the installer again with Extract-Offline.bat. Windows Extract All can skip files in this package.
+"@
+    }
+}
+
 function Set-EnvValue([string]$Path, [string]$Key, [string]$Value) {
     $escaped = $Value
+    if ($escaped -match '[\\]') {
+        $escaped = $escaped -replace '\\', '/'
+    }
     if ($escaped -match '[\s#''"$]') {
-        $escaped = '"' + ($Value -replace '"', '\"') + '"'
+        $escaped = '"' + ($escaped -replace '"', '\"') + '"'
     }
     $line = "$Key=$escaped"
     if (-not (Test-Path $Path)) {
-        Set-Content -Path $Path -Value $line -Encoding UTF8
+        Write-Utf8NoBom $Path ($line + "`r`n")
         return
     }
     $content = Get-Content $Path -Raw
+    if ($null -eq $content) { $content = '' }
+    if ($content.Length -gt 0 -and [int][char]$content[0] -eq 0xFEFF) {
+        $content = $content.Substring(1)
+    }
     if ($content -match "(?m)^$([regex]::Escape($Key))=") {
         $content = [regex]::Replace($content, "(?m)^$([regex]::Escape($Key))=.*$", $line, 1)
     } else {
-        if (-not $content.EndsWith("`n")) { $content += "`r`n" }
+        if ($content -ne '' -and -not $content.EndsWith("`n")) { $content += "`r`n" }
         $content += $line + "`r`n"
     }
-    Set-Content -Path $Path -Value $content -Encoding UTF8 -NoNewline
+    Write-Utf8NoBom $Path $content
 }
 
 function Find-PhpExe {
@@ -164,7 +321,7 @@ $localDbName = 'posmaster_local'
 
 if (Test-Path -LiteralPath $siteJsonPath) {
     try {
-        $siteInfo = Get-Content -LiteralPath $siteJsonPath -Raw | ConvertFrom-Json
+        $siteInfo = (Read-TextNoBom $siteJsonPath) | ConvertFrom-Json
         if ($siteInfo.site_key) { $siteKey = [string]$siteInfo.site_key }
         if ($siteInfo.local_db_database) { $localDbName = [string]$siteInfo.local_db_database }
         Write-Ok "Site package found: $siteKey ($($siteInfo.online_url))"
@@ -172,9 +329,19 @@ if (Test-Path -LiteralPath $siteJsonPath) {
         Write-Warn "site.json could not be read: $($_.Exception.Message)"
     }
 } else {
-    Write-Warn 'No site.json found. Installer will use source .env (may be the master site).'
-    Write-Warn 'For a specific shop: login online -> Connection-Mode -> Download Offline Site Package,'
-    Write-Warn 'then copy site.json + .env.offline into this setup folder before installing.'
+    $srcEnvMap = Get-EnvMap (Join-Path $SourceDir '.env')
+    $detected = Get-SiteKeyFromText ([string]$srcEnvMap['APP_URL'])
+    if ([string]::IsNullOrWhiteSpace($detected)) {
+        $detected = Get-SiteKeyFromText ([string]$srcEnvMap['DB_DATABASE'])
+    }
+    if (-not [string]::IsNullOrWhiteSpace($detected)) {
+        $siteKey = $detected
+        $localDbName = Get-LocalDbNameForSite $siteKey
+        Write-Ok "Shop detected from this download: $siteKey"
+    } else {
+        Write-Warn 'No site.json found. Installer will use source .env (may be the master site).'
+        Write-Warn 'For a specific shop: login online -> Connection-Mode -> Download Offline Installer.'
+    }
 }
 
 if ([string]::IsNullOrWhiteSpace($TargetDir)) {
@@ -184,12 +351,21 @@ if ([string]::IsNullOrWhiteSpace($TargetDir)) {
 }
 $TargetDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TargetDir)
 
+$savedPort = Get-PortFromLocalUrlFile (Join-Path $TargetDir 'LOCAL-URL.txt')
+if ($savedPort -ge 8000) {
+    $Port = $savedPort
+} else {
+    $Port = Get-FreeListenPort $Port
+}
+$localUrl = "http://127.0.0.1:$Port"
+
 Write-Host ''
 Write-Host 'POSMaster Offline Installer' -ForegroundColor White
 Write-Host ('Site   : ' + $siteKey)
 Write-Host ('Source : ' + $SourceDir)
 Write-Host ('Target : ' + $TargetDir)
 Write-Host ('Port   : ' + $Port)
+Write-Host ('Open   : ' + $localUrl)
 
 if ($SourceDir -like '\\*') {
     Write-Warn 'Source is a network (UNC) path. Prefer copying the setup folder to Desktop first.'
@@ -198,6 +374,7 @@ if ($SourceDir -like '\\*') {
 if (-not (Test-Path -LiteralPath (Join-Path $SourceDir 'artisan'))) {
     throw "Source does not look like POSMaster (artisan missing): $SourceDir"
 }
+Assert-PackageComplete $SourceDir 'Installer folder'
 
 $php = Find-PhpExe
 if (-not $php) {
@@ -207,17 +384,14 @@ Write-Ok "PHP: $php"
 
 # ---------- Copy project ----------
 Write-Step "Copying project to $TargetDir"
-if ((Test-Path -LiteralPath $TargetDir) -and -not $Force) {
-    $answer = Read-Host "Target already exists. Overwrite files? (y/N)"
-    if ($answer -notmatch '^(y|yes)$') {
-        Write-Warn 'Copy skipped (existing target kept).'
-    } else {
-        $Force = $true
-    }
+# Always overwrite program files. A previous incomplete copy must be repaired.
+$Force = $true
+if (Test-Path -LiteralPath $TargetDir) {
+    Write-Warn "Target already exists. Repairing/overwriting program files in $TargetDir"
 }
 
-$excludeDirs = @(
-    '.git', '.cursor', 'node_modules', 'POSMaster', 'test',
+$excludeDirNames = @(
+    '.git', '.cursor', 'node_modules', 'POSMaster', 'test', 'tests',
     'storage\framework\cache', 'storage\framework\sessions', 'storage\framework\views',
     'storage\logs'
 )
@@ -235,13 +409,17 @@ if ($SourceDir -like '\\*') {
 }
 
 $robolog = Join-Path $env:TEMP 'posmaster-offline-robocopy.log'
-$xd = @()
-foreach ($d in $excludeDirs) { $xd += $d }
 
 function Invoke-PosRobocopy([string]$From, [string]$To, [switch]$OverwriteAll) {
-    $args = @($From, $To, '/E', '/R:2', '/W:2', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/XD') + $script:xd
-    if (-not $OverwriteAll) { $args += '/XO' }
-    & robocopy @args | Out-Null
+    # Use full paths. Bare names such as "test" make robocopy skip every
+    # vendor\*\\Test folder and leave Laravel unable to boot.
+    $xd = @()
+    foreach ($d in $script:excludeDirNames) {
+        $xd += (Join-Path $From $d)
+    }
+    $roboArgs = @($From, $To, '/E', '/R:2', '/W:2', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/XD') + $xd
+    if ($OverwriteAll) { $roboArgs += @('/IS', '/IT') }
+    & robocopy @roboArgs | Out-Null
     return [int]$LASTEXITCODE
 }
 
@@ -273,6 +451,27 @@ Tip: copy POSMaster-Offline-Setup to the local Desktop (not a network share), th
 if ($null -ne $stageDir -and (Test-Path -LiteralPath $stageDir)) {
     Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
 }
+$targetMissing = @(Get-MissingRequiredFiles $TargetDir)
+if ($targetMissing.Count -gt 0) {
+    Write-Warn 'Installed copy is missing files. Recopying with overwrite...'
+    $rc = Invoke-PosRobocopy -From $copySource -To $TargetDir -OverwriteAll
+    if ($rc -ge 8) {
+        throw "Repair copy failed with robocopy exit code $rc"
+    }
+}
+$missingInstalled = @(Get-MissingRequiredFiles $TargetDir)
+if ($missingInstalled.Count -gt 0) {
+    throw @"
+Installed folder is incomplete:
+  $($missingInstalled -join "`n  ")
+Unzip the installer again with Extract-Offline.bat, then run Install-Offline.bat.
+"@
+}
+$sourceCount = Get-PackageFileCount $copySource
+$targetCount = Get-PackageFileCount $TargetDir
+if ($targetCount -lt $sourceCount) {
+    throw "Installed folder has $targetCount files, but the installer folder has $sourceCount. Copy did not finish. Run Install-Offline.bat again."
+}
 Write-Ok 'Files copied'
 
 # Ensure storage folders exist
@@ -294,14 +493,15 @@ $dstEnv = Join-Path $TargetDir '.env'
 $exampleEnv = Join-Path $SourceDir '.env.example'
 
 if (-not (Test-Path $dstEnv)) {
-    if (Test-Path $srcEnv) {
-        Copy-Item $srcEnv $dstEnv -Force
-    } elseif (Test-Path $exampleEnv) {
+    if (Test-Path $exampleEnv) {
         Copy-Item $exampleEnv $dstEnv -Force
+    } elseif (Test-Path $srcEnv) {
+        Copy-Item $srcEnv $dstEnv -Force
     } else {
-        throw 'No .env or .env.example found to configure.'
+        throw 'No .env.example or .env found to configure.'
     }
 }
+Repair-EnvFile $dstEnv
 
 $srcMap = Get-EnvMap $srcEnv
 if (Test-Path $envOfflinePath) {
@@ -355,6 +555,10 @@ Set-EnvValue $dstEnv 'QUEUE_CONNECTION' 'sync'
 if ($appKey -and $appKey -ne 'your_app_key_here') {
     Set-EnvValue $dstEnv 'APP_KEY' $appKey
 }
+Repair-EnvFile $dstEnv
+if (-not (Test-Path -LiteralPath $dstEnv)) {
+    throw "Installed .env was not created: $dstEnv"
+}
 
 # Keep site.json in the installed copy for reference
 if (Test-Path $siteJsonPath) {
@@ -380,24 +584,67 @@ if (Test-Path $mysqlExe) {
     Write-Warn 'mysql.exe not found; skip CREATE DATABASE (Pull can still work if DB exists).'
 }
 
-# Start in Online mode so first action is Pull
+$dumpCandidates = @(
+    (Join-Path $SourceDir 'offline-data.sql'),
+    (Join-Path $TargetDir 'offline-data.sql'),
+    (Join-Path $SourceDir 'database.sql'),
+    (Join-Path (Split-Path -Parent $SourceDir) 'database.sql')
+)
+$dumpPath = $dumpCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+$importedDump = $false
+$localTableCount = 0
+if (Test-Path $mysqlExe) {
+    $countOut = & $mysqlExe -u root -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$localDbName';"
+    if ($LASTEXITCODE -eq 0 -and $countOut) {
+        $localTableCount = [int]("$countOut".Trim())
+    }
+}
+
+if ($dumpPath -and (Test-Path $mysqlExe)) {
+    if ($localTableCount -gt 0) {
+        Write-Ok "Local database $localDbName already has $localTableCount tables; dump restore skipped"
+        $importedDump = $true
+    } else {
+        Write-Step "Restoring shop database from $dumpPath"
+        Import-MysqlDump $mysqlExe $localDbName $dumpPath
+        $importedDump = $true
+        Write-Ok "Local database $localDbName restored from offline dump"
+    }
+} elseif ($dumpPath) {
+    Write-Warn 'offline-data.sql found but mysql.exe is missing; Pull from Online later.'
+}
+
+# Dump restore can start Offline immediately. Without a dump, start Online so Pull can run.
 $modePath = Join-Path $TargetDir 'storage\app\db_mode.json'
-$modeJson = @{
-    mode = 'online'
-    last_pull_at = $null
-    last_push_at = $null
-    local_ready = $false
-    sync_busy = $null
-} | ConvertTo-Json
-Set-Content -Path $modePath -Value $modeJson -Encoding UTF8
-Write-Ok 'Connection mode set to Online (Pull first, then Go Offline)'
+if ($importedDump) {
+    $modeJson = @{
+        mode = 'offline'
+        last_pull_at = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+        last_push_at = $null
+        local_ready = $true
+        sync_busy = $null
+    } | ConvertTo-Json
+    Write-Utf8NoBom $modePath $modeJson
+    Write-Ok 'Connection mode set to Offline (local dump ready, no internet needed)'
+} else {
+    $modeJson = @{
+        mode = 'online'
+        last_pull_at = $null
+        last_push_at = $null
+        local_ready = $false
+        sync_busy = $null
+    } | ConvertTo-Json
+    Write-Utf8NoBom $modePath $modeJson
+    Write-Ok 'Connection mode set to Online (Pull first, then Go Offline)'
+}
 
 # ---------- APP_KEY / caches ----------
 Push-Location $TargetDir
 try {
     Write-Step 'Preparing Laravel'
-    if (-not (Test-Path (Join-Path $TargetDir 'vendor\autoload.php'))) {
-        Write-Warn 'vendor/ missing. Run composer install in the target folder if needed.'
+    $missingVendor = @(Get-MissingRequiredFiles $TargetDir)
+    if ($missingVendor.Count -gt 0) {
+        throw ("Installed vendor/app files are incomplete: " + ($missingVendor -join ', '))
     }
 
     $dstMap = Get-EnvMap $dstEnv
@@ -405,8 +652,10 @@ try {
         & $php artisan key:generate --force | Out-Host
     }
 
-    & $php artisan config:clear 2>$null | Out-Null
-    & $php artisan view:clear 2>$null | Out-Null
+    & $php artisan config:clear | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'php artisan config:clear failed. Check the installed .env file.' }
+    & $php artisan view:clear | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'php artisan view:clear failed.' }
     Write-Ok 'Config/view cache cleared'
 } finally {
     Pop-Location
@@ -419,36 +668,66 @@ $startBatContent = @"
 @echo off
 title POSMaster Offline
 cd /d "%~dp0"
+if not exist "%~dp0.env" (
+  echo .env is missing in the installed folder.
+  echo Run Install-Offline.bat from the extracted installer folder, then try again.
+  pause
+  exit /b 1
+)
+if not exist "%~dp0vendor\symfony\deprecation-contracts\function.php" (
+  echo Installed files are incomplete.
+  echo Unzip with Extract-Offline.bat, then run Install-Offline.bat again.
+  pause
+  exit /b 1
+)
 powershell -ExecutionPolicy Bypass -File "%~dp0scripts\ensure-mysql.ps1"
 if not exist "C:\xampp\php\php.exe" (
   echo PHP not found at C:\xampp\php\php.exe
   pause
   exit /b 1
 )
-start "" "http://127.0.0.1:$Port"
+echo.
+echo Open this shop:
+echo   $localUrl
+echo The same address is saved in LOCAL-URL.txt
+echo.
+start "" "$localUrl"
 C:\xampp\php\php.exe artisan serve --host=127.0.0.1 --port=$Port
 pause
 "@
 Set-Content -Path $startBat -Value $startBatContent -Encoding ASCII
+Write-Utf8NoBom (Join-Path $TargetDir 'LOCAL-URL.txt') ($localUrl + "`r`n")
 Write-Ok $startBat
+Write-Ok (Join-Path $TargetDir 'LOCAL-URL.txt')
 
 # ---------- Summary ----------
 Write-Host ''
 Write-Host 'Install complete.' -ForegroundColor Green
 Write-Host ''
+Write-Host "Open this shop at: $localUrl" -ForegroundColor Green
+Write-Host "Installed folder : $TargetDir"
+Write-Host ''
 Write-Host 'Next steps:'
 Write-Host "  1. Open $TargetDir"
-Write-Host '  2. Run Start-Offline.bat'
-Write-Host '  3. Login -> Connection-Mode -> Pull from Online'
-Write-Host '  4. Click Go Offline to work without internet'
-Write-Host '  5. When online again: Push to Online, then Go Online'
+Write-Host '  2. Run Start-Offline.bat from that installed folder'
+Write-Host "  3. Browser address: $localUrl"
+Write-Host '     Do not run artisan serve from the unzipped installer folder.'
+if ($importedDump) {
+    Write-Host '  4. Login with the same username/password as the online site'
+    Write-Host '  5. Work offline. Internet is not required'
+    Write-Host '  6. When online again: Push to Online, then Pull latest data'
+} else {
+    Write-Host '  4. Login -> Connection-Mode -> Pull from Online'
+    Write-Host '  5. Click Go Offline to work without internet'
+    Write-Host '  6. When online again: Push to Online, then Go Online'
+}
 Write-Host ''
 
 if (-not $SkipServe) {
     $launch = Read-Host 'Start the server now? (Y/n)'
     if ($launch -notmatch '^(n|no)$') {
-        Write-Step "Starting server at http://127.0.0.1:$Port"
-        Start-Process "http://127.0.0.1:$Port"
+        Write-Step "Starting server at $localUrl"
+        Start-Process $localUrl
         Set-Location $TargetDir
         & $php artisan serve --host=127.0.0.1 --port=$Port
     }

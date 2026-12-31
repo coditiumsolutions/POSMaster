@@ -62,6 +62,33 @@ class ConnectionModeController extends Controller
         }
     }
 
+    public function downloadOfflineExtractHelper(): BinaryFileResponse|RedirectResponse
+    {
+        try {
+            $built = $this->offlinePackage->buildExtractHelperZip();
+
+            return response()
+                ->download($built['path'], $built['filename'])
+                ->deleteFileAfterSend(true);
+        } catch (Throwable $e) {
+            return back()->with('error', 'Could not build extract helper: ' . $e->getMessage());
+        }
+    }
+
+    public function downloadOfflineInstaller(): BinaryFileResponse|RedirectResponse
+    {
+        try {
+            @set_time_limit(600);
+            $built = $this->offlinePackage->buildStandaloneInstallerZip();
+
+            return response()
+                ->download($built['path'], $built['filename'])
+                ->deleteFileAfterSend(true);
+        } catch (Throwable $e) {
+            return back()->with('error', 'Could not build offline installer: ' . $e->getMessage());
+        }
+    }
+
     /**
      * Guest recovery: leave Offline mode so login can use the Online DB
      * (needed when local DB was never Pulled and has no users).

@@ -305,6 +305,67 @@ class DatabaseSyncService
         ];
     }
 
+    /**
+     * Write a full SQL dump of the current shop database.
+     * Used by the offline installer so a PC can start without internet.
+     *
+     * @return array{tables:int,rows:int,path:string}
+     */
+    public function dumpCurrentDatabaseToFile(string $path): array
+    {
+        $online = ConnectionMode::onlineCredentials();
+        if ($online['database'] === '' || $online['username'] === '') {
+            throw new RuntimeException('Database credentials are missing; cannot build offline dump.');
+        }
+
+        $source = $this->pdo($online, 20);
+        $dir = dirname($path);
+        if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+            throw new RuntimeException('Could not create folder for offline dump.');
+        }
+
+        $fh = fopen($path, 'wb');
+        if ($fh === false) {
+            throw new RuntimeException('Could not write offline dump file.');
+        }
+
+        $tableCount = 0;
+        $rowCount = 0;
+
+        try {
+            fwrite($fh, "-- POSMaster offline dump\n");
+            fwrite($fh, "SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\nSET UNIQUE_CHECKS=0;\nSET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\n\n");
+
+            $tables = $this->listBaseTables($source);
+            foreach ($tables as $table) {
+                $safe = $this->quoteIdent($table);
+                fwrite($fh, "DROP TABLE IF EXISTS {$safe};\n");
+                fwrite($fh, $this->showCreateTable($source, $table) . ";\n\n");
+                $rowCount += $this->dumpTableRows($source, $fh, $table);
+                $tableCount++;
+            }
+
+            foreach ($this->listViews($source) as $view) {
+                $safe = $this->quoteIdent($view);
+                $create = $this->showCreateView($source, $view);
+                if ($create !== '') {
+                    fwrite($fh, "DROP VIEW IF EXISTS {$safe};\n");
+                    fwrite($fh, $create . ";\n\n");
+                }
+            }
+
+            fwrite($fh, "SET UNIQUE_CHECKS=1;\nSET FOREIGN_KEY_CHECKS=1;\n");
+        } finally {
+            fclose($fh);
+        }
+
+        return [
+            'tables' => $tableCount,
+            'rows' => $rowCount,
+            'path' => $path,
+        ];
+    }
+
     public function localDatabaseReady(): bool
     {
         try {
@@ -447,6 +508,76 @@ class DatabaseSyncService
         }
 
         return $sql;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function listViews(PDO $pdo): array
+    {
+        $rows = $pdo->query("SHOW FULL TABLES WHERE Table_type = 'VIEW'")->fetchAll(PDO::FETCH_NUM);
+        $views = [];
+        foreach ($rows as $row) {
+            $name = (string) ($row[0] ?? '');
+            if ($name !== '') {
+                $views[] = $name;
+            }
+        }
+
+        return $views;
+    }
+
+    private function showCreateView(PDO $pdo, string $view): string
+    {
+        $safe = $this->quoteIdent($view);
+        $row = $pdo->query("SHOW CREATE VIEW {$safe}")->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            return '';
+        }
+
+        return (string) ($row['Create View'] ?? $row['Create view'] ?? '');
+    }
+
+    /**
+     * @param  resource  $fh
+     */
+    private function dumpTableRows(PDO $source, $fh, string $table): int
+    {
+        $safe = $this->quoteIdent($table);
+        $countStmt = $source->query("SELECT COUNT(*) FROM {$safe}");
+        $total = (int) ($countStmt ? $countStmt->fetchColumn() : 0);
+        if ($total === 0) {
+            return 0;
+        }
+
+        $offset = 0;
+        $copied = 0;
+        while ($offset < $total) {
+            $stmt = $source->query("SELECT * FROM {$safe} LIMIT " . self::BATCH_SIZE . " OFFSET {$offset}");
+            $rows = $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+            if ($rows === []) {
+                break;
+            }
+
+            $columns = array_keys($rows[0]);
+            $colList = implode(', ', array_map(fn ($c) => $this->quoteIdent((string) $c), $columns));
+
+            foreach ($rows as $row) {
+                $values = [];
+                foreach ($columns as $col) {
+                    $value = $row[$col];
+                    $values[] = $value === null ? 'NULL' : $source->quote((string) $value);
+                }
+                fwrite($fh, "INSERT INTO {$safe} ({$colList}) VALUES (" . implode(', ', $values) . ");\n");
+                $copied++;
+            }
+
+            $offset += self::BATCH_SIZE;
+        }
+
+        fwrite($fh, "\n");
+
+        return $copied;
     }
 
     private function copyTableData(PDO $source, PDO $target, string $table): int

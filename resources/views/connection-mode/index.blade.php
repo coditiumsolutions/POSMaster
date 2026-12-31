@@ -148,16 +148,24 @@
                 <div class="card-body">
                     <h2 class="h5 mb-3">Sync / Offline PC setup</h2>
                     <p class="small text-muted mb-2">
-                        Logged into this site? Download its offline package so the PC copy uses
-                        <strong>this</strong> shop’s online database (not another user’s).
+                        Download the Offline Installer while this site is online.
+                        After that, the PC can install and run this shop without internet.
                     </p>
                     <div class="d-flex flex-wrap gap-2 mb-3">
-                        <a href="{{ route('connection-mode.offline-site-package') }}"
+                        <a href="{{ route('connection-mode.offline-installer') }}"
                            class="btn btn-dark">
-                            Download Offline Site Package
+                            Download Offline Installer
                             @if($siteKey)
                                 ({{ $siteKey }})
                             @endif
+                        </a>
+                        <a href="{{ route('connection-mode.offline-extract') }}"
+                           class="btn btn-outline-dark">
+                            Download Extract Helper
+                        </a>
+                        <a href="{{ route('connection-mode.offline-site-package') }}"
+                           class="btn btn-outline-dark">
+                            Site binding only
                         </a>
                         <form method="POST" action="{{ route('connection-mode.pull') }}"
                               onsubmit="return confirm('This overwrites the local database with Online data. Continue?');">
@@ -174,11 +182,14 @@
                         </form>
                     </div>
                     <ol class="small text-muted mb-0">
-                        <li>On main PC: build <code>POSMaster-Offline-Setup.zip</code> (full app).</li>
-                        <li>On this site: click <strong>Download Offline Site Package</strong>.</li>
-                        <li>On client PC: unzip both; copy <code>site.json</code> + <code>.env.offline</code> into Offline-Setup.</li>
-                        <li>Run <code>Install-Offline.bat</code> → installs to <code>POSMaster-Offline-{{ $siteKey ?: 'sitename' }}</code>.</li>
-                        <li>Start app → <strong>Pull</strong> → <strong>Go Offline</strong>.</li>
+                        <li>XAMPP must already be on the PC at <code>C:\xampp</code>.</li>
+                        <li>Click <strong>Download Extract Helper</strong> and <strong>Download Offline Installer</strong> (needs internet once).</li>
+                        <li>Copy both zips to the PC. Unzip the small extract helper, then run <code>Extract-Offline.bat</code> on the installer zip.</li>
+                        <li>Do not use Windows Extract All for the large installer zip. It can skip files and the local site then fails.</li>
+                        <li>In the extracted folder, run <code>Install-Offline.bat</code>. It installs to <code>POSMaster-Offline-{{ $siteKey ?: 'sitename' }}</code> and restores this shop database.</li>
+                        <li>Run <code>Start-Offline.bat</code> from that installed folder. The window prints the local URL, and the same address is saved in <code>LOCAL-URL.txt</code>.</li>
+                        <li>If port 8000 is already used by another POS copy, this shop opens on the next free port, for example <code>http://127.0.0.1:8001</code>.</li>
+                        <li>Login with this shop’s username and password. Internet is not required after the download.</li>
                     </ol>
                 </div>
             </div>

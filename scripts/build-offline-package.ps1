@@ -44,7 +44,7 @@ $excludeDirs = @(
 )
 
 $xd = @()
-foreach ($d in $excludeDirs) { $xd += $d }
+foreach ($d in $excludeDirs) { $xd += (Join-Path $SourceDir $d) }
 $roboArgs = @($SourceDir, $stage, '/E', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/XD') + $xd
 & robocopy @roboArgs | Out-Null
 if ($LASTEXITCODE -ge 8) {
@@ -70,18 +70,20 @@ POSMaster Offline Setup
 
 ON THE CLIENT PC (needs XAMPP installed at C:\xampp):
 
-1. Unzip this folder anywhere (Desktop is fine).
-2. Open the unzipped folder: POSMaster-Offline-Setup
-3. Double-click Install-Offline.bat
-4. When finished, open:
-   %USERPROFILE%\POSMaster-Offline
-5. Double-click Start-Offline.bat
-6. Browser: http://127.0.0.1:8000
-7. Login -> Connection-Mode -> Pull from Online
-8. Then Go Offline when you want to work without internet
+1. Do not use Windows Extract All. Run Extract-Offline.bat on the zip.
+2. Open the extracted folder: POSMaster-Offline-Setup
+3. If you have offline-data.sql in this folder, Install-Offline.bat restores it.
+4. Double-click Install-Offline.bat
+5. When finished, open:
+   %USERPROFILE%\POSMaster-Offline-<site>
+6. Double-click Start-Offline.bat
+7. Open the URL printed by Start-Offline.bat, also saved in LOCAL-URL.txt
+8. Login with the same username/password as the online site.
+9. If this package has no database dump: Connection-Mode -> Pull from Online once.
 
 Do NOT copy only Install-Offline.bat.
-Always unzip this full package first.
+Always extract this full package with Extract-Offline.bat first.
+Then run Start-Offline.bat from the installed folder, not from the unzipped zip.
 "@
 Set-Content -Path (Join-Path $stage 'README-OFFLINE.txt') -Value $readme -Encoding UTF8
 

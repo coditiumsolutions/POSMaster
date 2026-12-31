@@ -71,6 +71,10 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/push', [ConnectionModeController::class, 'push'])->name('push');
         Route::get('/offline-site-package', [ConnectionModeController::class, 'downloadOfflineSitePackage'])
             ->name('offline-site-package');
+        Route::get('/offline-installer', [ConnectionModeController::class, 'downloadOfflineInstaller'])
+            ->name('offline-installer');
+        Route::get('/offline-extract', [ConnectionModeController::class, 'downloadOfflineExtractHelper'])
+            ->name('offline-extract');
     });
 
     // Setup: Software role only
